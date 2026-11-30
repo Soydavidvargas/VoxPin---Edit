@@ -2,10 +2,6 @@ plugins {
     id 'com.android.application' version '8.10.1'
 }
 
-def serverUrl = providers.gradleProperty('votalityApiUrl').orElse('').get()
-if (serverUrl && !(serverUrl ==~ /https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?\/?/)) {
-    throw new GradleException('votalityApiUrl debe ser el origen HTTPS del servidor.')
-}
 android {
     namespace 'co.votality.mobile'
     compileSdk 36
@@ -13,11 +9,9 @@ android {
         applicationId 'co.votality.mobile'
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName '1.0.0'
-        buildConfigField 'String', 'SERVER_URL', '"' + serverUrl + '"'
+        versionCode 2
+        versionName '1.1.0'
     }
-    buildFeatures { buildConfig true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

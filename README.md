@@ -43,4 +43,4 @@ npm test
 npm run build
 ```
 
-Las pruebas de Node usan datos temporales y proveedores simulados. Para aceptar un despliegue, valida SMTP, Wompi Sandbox y la sincronización desde un dispositivo Android contra la misma URL del panel.
+Las pruebas de Node usan datos temporales y proveedores simulados. Para aceptar un despliegue web, valida SMTP y Wompi Sandbox. La app Android funciona localmente y se compila por separado. Consulta la [guía de Android](android/README.md).

@@ -23,7 +23,7 @@ final class Vault {
     }
 
     private Vault(Context context) {
-        file = new AtomicFile(new File(context.getNoBackupFilesDir(), "registro.seguro"));
+        file = new AtomicFile(new File(context.getNoBackupFilesDir(), "campana-local.segura"));
     }
 
     private SecretKey key() throws Exception {

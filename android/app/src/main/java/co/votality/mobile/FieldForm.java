@@ -9,7 +9,7 @@ import android.location.*;
 import android.os.*;
 import android.text.InputType;
 import android.widget.*;
-import java.io.IOException;
+
 import java.time.Instant;
 import java.util.*;
 import org.json.*;
@@ -53,7 +53,7 @@ final class FieldForm {
             }
         }
 
-        TextView location = ui.text("Ubicación pendiente", 15, MUTED);
+        TextView location = ui.text("GPS opcional", 15, MUTED);
         location.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ui.button("Usar mi ubicación", false, () -> locate(location));
         ui.add(location, 6);
@@ -69,10 +69,16 @@ final class FieldForm {
     }
 
     private void save(JSONObject template, LinkedHashMap<String, Answer> answers, Set<String> required, CheckBox consent) {
-        if (point == null) { ui.message("Usa tu ubicación para guardar."); return; }
+
         if (!consent.isChecked()) { ui.message("Marca la autorización para guardar."); return; }
         try {
             JSONObject data = new JSONObject();
+            JSONObject labels = new JSONObject();
+            JSONArray fields = template.getJSONArray("campos");
+            for (int i = 0; i < fields.length(); i++) {
+                JSONObject field = fields.getJSONObject(i);
+                labels.put(field.getString("id"), field.getString("label"));
+            }
             for (Map.Entry<String, Answer> answer : answers.entrySet()) {
                 Object answerValue = answer.getValue().read();
                 if (answerValue != null && !"".equals(answerValue) &&
@@ -85,20 +91,18 @@ final class FieldForm {
             }
             JSONObject item = pair("id", UUID.randomUUID().toString(), "name", data.getString("nombre"),
                     "cedula", data.optString("cedula"), "address", data.optString("direccion"),
-                    "lat", point.getLatitude(), "lng", point.getLongitude(), "habeasDataAceptado", true,
-                    "plantillaId", template.getString("id"), "answers", data, "createdAt", Instant.now().toString(),
-                    "fuente", "gps", "nivel_precision", point.getAccuracy() <= 20 ? "EXACTA" : "APROXIMADA");
-            ui.vault.change(current -> {
-                JSONArray queue = Vault.pending(current);
-                if (queue.length() >= 500) throw new IOException("Cola llena");
-                current.put("pending", queue.put(item));
-            });
-            ui.state = ui.vault.read();
+                    "habeasDataAceptado", true, "plantillaId", template.getString("id"),
+                    "answers", data, "questionLabels", labels, "createdAt", Instant.now().toString());
+            if (point != null) {
+                item.put("lat", point.getLatitude()).put("lng", point.getLongitude())
+                        .put("fuente", "gps").put("nivel_precision", point.getAccuracy() <= 20 ? "EXACTA" : "APROXIMADA");
+            }
+            ui.saveSurvey(item);
             stopLocation();
             ui.fieldHome();
             ui.message("Encuesta guardada en este teléfono.");
         } catch (Exception error) {
-            ui.message("No se pudo guardar. Revisa el espacio disponible o envía tus pendientes.");
+            ui.message("No se pudo guardar. Revisa el espacio disponible.");
         }
     }
 
