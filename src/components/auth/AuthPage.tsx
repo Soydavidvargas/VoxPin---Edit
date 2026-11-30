@@ -13,6 +13,8 @@ import {
   ShieldCheck,
   RefreshCw,
   KeyRound,
+  MapPin,
+  Crosshair,
 } from 'lucide-react';
 import { CampaignPlanTier } from '../landing/CampaignPlansModal';
 import { ModalRecuperarClave } from './ModalRecuperarClave';
@@ -318,6 +320,37 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   return (
     <div className="relative min-h-screen bg-[#0a0a0a] text-white font-sans selection:bg-white selection:text-black flex flex-col justify-between">
+      {/* Fondo geográfico decorativo */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+      >
+        {/* Halo tenue detrás del formulario */}
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_48%,rgba(255,255,255,0.08)_0%,transparent_43%)]" />
+
+        {/* Cuadrícula técnica */}
+        <div className="absolute inset-0 opacity-[0.12] [background-image:linear-gradient(rgba(255,255,255,0.11)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.11)_1px,transparent_1px)] [background-size:72px_72px] [mask-image:radial-gradient(ellipse_at_center,black_8%,transparent_78%)]" />
+
+        {/* Anillos de ubicación */}
+        <div className="auth-background-orbit absolute left-1/2 top-1/2 aspect-square w-[78vw] max-w-[760px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/20 shadow-[0_0_18px_rgba(255,255,255,0.14)]" />
+        <div className="absolute left-1/2 top-1/2 aspect-square w-[58vw] max-w-[560px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-white/[0.045]" />
+
+        <span className="auth-location-beacon absolute left-[24%] top-[63%] hidden h-1.5 w-1.5 rounded-full bg-white/55 shadow-[0_0_12px_rgba(255,255,255,0.4)] lg:block" />
+        <span className="auth-location-beacon auth-location-beacon-delay absolute right-[25%] top-[34%] hidden h-1 w-1 rounded-full bg-white/45 shadow-[0_0_10px_rgba(255,255,255,0.35)] lg:block" />
+        <span className="auth-location-beacon auth-location-beacon-delay-long absolute right-[15%] top-[48%] hidden h-1.5 w-1.5 rounded-full bg-white/50 shadow-[0_0_12px_rgba(255,255,255,0.35)] lg:block" />
+
+        {/* Referencias geográficas decorativas */}
+        <div className="absolute left-[12%] top-[30%] hidden items-center gap-2 border border-white/10 bg-black/30 px-2.5 py-2 font-mono text-[9px] tracking-wider text-white/40 lg:flex">
+          <MapPin className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+          04.7110° N · BOGOTÁ
+        </div>
+
+        <div className="absolute right-[12%] bottom-[29%] hidden items-center gap-2 border border-white/10 bg-black/30 px-2.5 py-2 font-mono text-[9px] tracking-wider text-white/40 lg:flex">
+          <Crosshair className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+          SECTOR GEOLOCALIZADO
+        </div>
+      </div>
+
       {/* Top Header */}
       <header className="relative z-20 border-b border-[#1f1f1f] bg-[#0c0c0c]/80 backdrop-blur-md px-6 py-4">
         <div className="max-w-5xl mx-auto flex items-center justify-between">
@@ -326,30 +359,31 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#888888] hover:text-white transition-colors cursor-pointer group"
           >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
-            <span>Volver a Votality</span>
+            <span>Volver al inicio</span>
           </button>
 
           <div className="flex items-center gap-2">
-            <span className="font-mono text-sm tracking-widest font-bold text-white">VOTALITY</span>
+            <img
+              src="/assets/images/isotipo.png"
+              alt=""
+              className="h-7 w-auto shrink-0 object-contain mix-blend-screen"
+            />
+            <span className="text-xl font-semibold tracking-[-0.03em] text-white font-sans normal-case">Votality</span>
             <span className="text-[#333]">/</span>
-            <span className="font-mono text-xs text-[#888] uppercase tracking-wider">ADMIN CLOUD AUTH</span>
+            <span className="font-mono text-xs text-[#888] uppercase tracking-wider">// Acceso a la plataforma</span>
           </div>
         </div>
       </header>
 
       {/* Main Content Area */}
       <main className="relative z-10 max-w-md w-full mx-auto px-4 py-8 sm:py-12 flex-1 flex flex-col justify-center">
-        <div className="bg-[#121212] border border-[#262626] rounded-[3.6px] p-6 sm:p-8 shadow-2xl relative overflow-hidden">
+        <div className="bg-[#121212]/55 backdrop-blur-xl border border-white/60 rounded-[3.6px] p-6 sm:p-8 shadow-[0_0_0_1px_rgba(255,255,255,0.14),0_0_30px_rgba(255,255,255,0.14),0_24px_64px_rgba(0,0,0,0.65)] relative overflow-hidden">
+          <span aria-hidden="true" className="auth-border-trace" />
           {/* Subtle Ambient Border Glow */}
           <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-gradient-to-r from-transparent via-white/50 to-transparent" />
 
           {/* Form Content */}
           <div className="relative z-10">
-            {/* Banner de Acceso Exclusivo Web Administrador */}
-            <div className="mb-5 px-3 py-2 rounded-[3.6px] bg-[#0d0d0d] border border-[#262626] flex items-center justify-between font-mono text-[10px] text-[#999]">
-              <span className="text-white font-bold uppercase tracking-wider">Panel Web Administrador / Director</span>
-              <span className="text-[#00FF85] uppercase">Cloud API</span>
-            </div>
 
             {/* Plan Badge (if entering with plan) */}
             {selectedPlan ? (
@@ -587,9 +621,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="block font-mono text-[11px] text-[#8a8a8a] uppercase tracking-wider">
-                      Contraseña
-                    </label>
+                    <div className="flex items-center justify-between">
+                      <label className="block font-mono text-[11px] text-[#8a8a8a] uppercase tracking-wider">
+                        Contraseña
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleOlvidoPasswordClick}
+                        className="font-mono text-[11px] text-[#888] hover:text-white underline underline-offset-2 transition-colors cursor-pointer"
+                      >
+                        ¿Olvidaste contraseña?
+                      </button>
+                    </div>
                     <div className="relative">
                       <Lock className="w-4 h-4 text-[#666] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
@@ -620,14 +663,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       />
                       <span>Recordar sesión</span>
                     </label>
-
-                    <button
-                      type="button"
-                      onClick={handleOlvidoPasswordClick}
-                      className="text-neutral-400 hover:text-white transition-colors cursor-pointer underline text-[11px]"
-                    >
-                      ¿Olvidaste tu contraseña?
-                    </button>
                   </div>
 
                   <button
@@ -657,7 +692,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <ShieldCheck className="w-3.5 h-3.5 text-[#888]" />
                 <span>AES-256-GCM SSL</span>
               </div>
-              <span>VOTALITY // ADMIN CLOUD</span>
+              <span>VOTALITY // GEO-AUTH</span>
             </div>
           </div>
         </div>
@@ -665,7 +700,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
       {/* Minimal Footer */}
       <footer className="relative z-20 border-t border-[#1f1f1f] py-4 text-center font-mono text-[11px] text-[#555]">
-        <span>VOTALITY &copy; 2026 // PLATAFORMA DE GESTIÓN TERRITORIAL EN LA NUBE</span>
+        <span>VOTALITY &copy; 2026 // PLATAFORMA DE GEO-ENCUESTAS Y DEMOGRAFÍA</span>
       </footer>
 
       {/* Card Flotante (Modal centrado con fondo difuminado) para Código y Cambio de Contraseña */}
