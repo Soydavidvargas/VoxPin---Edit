@@ -138,14 +138,14 @@ export const LandingVideoCarousel: React.FC = () => {
           onMouseLeave={() => setIsHovered(false)}
           className="relative bg-[#0d0d0d] border-2 border-[#2b2b2b] hover:border-white/50 rounded-sm shadow-[0_12px_45px_rgba(0,0,0,0.85)] overflow-hidden transition-all duration-200"
         >
-          <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+          <div className="grid grid-cols-1 items-start gap-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             {/* Reproductor de Video (16:9) */}
-            <div className="lg:col-span-8 bg-black relative aspect-video flex items-center justify-center border-b lg:border-b-0 lg:border-r border-[#222222]">
+            <div className="relative aspect-video w-full min-w-0 overflow-hidden bg-black border-b border-[#222222] lg:border-b-0 lg:border-r">
               <iframe
                 key={currentVideo.videoId}
                 src={`https://www.youtube-nocookie.com/embed/${currentVideo.videoId}?rel=0&modestbranding=1&autoplay=0`}
                 title={currentVideo.title}
-                className="w-full h-full border-0"
+                className="absolute inset-0 block h-full w-full max-w-full border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
                 onLoad={() => setIsPlaying(false)}
@@ -153,7 +153,7 @@ export const LandingVideoCarousel: React.FC = () => {
             </div>
 
             {/* Panel Lateral con Información del Video y Selector de Lista */}
-            <div className="lg:col-span-4 p-5 sm:p-6 flex flex-col justify-between bg-[#0e0e0e] space-y-5">
+            <div className="flex min-w-0 flex-col justify-between space-y-5 bg-[#0e0e0e] p-5 sm:p-6">
               <div className="space-y-4">
                 <div className="space-y-1.5">
                   <span className="text-[10px] font-mono font-bold tracking-widest text-[#00FF85] uppercase">
@@ -194,17 +194,15 @@ export const LandingVideoCarousel: React.FC = () => {
                         key={vid.id}
                         type="button"
                         onClick={() => handleSelectVideo(idx)}
-                        className={`w-full p-2.5 rounded-sm border text-left font-mono text-xs transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                          isSelected
-                            ? 'bg-[#1a1a1a] border-[#00FF85] text-white shadow-sm'
-                            : 'bg-[#0a0a0a] border-[#222222] text-[#888888] hover:text-white hover:border-[#444444]'
-                        }`}
+                        className={`w-full p-2.5 rounded-sm border text-left font-mono text-xs transition-all cursor-pointer flex items-center justify-between gap-2 ${isSelected
+                          ? 'bg-[#1a1a1a] border-[#00FF85] text-white shadow-sm'
+                          : 'bg-[#0a0a0a] border-[#222222] text-[#888888] hover:text-white hover:border-[#444444]'
+                          }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${
-                              isSelected ? 'bg-[#00FF85] animate-pulse' : 'bg-[#444444]'
-                            }`}
+                            className={`w-2 h-2 rounded-full shrink-0 ${isSelected ? 'bg-[#00FF85] animate-pulse' : 'bg-[#444444]'
+                              }`}
                           />
                           <span className="truncate font-semibold">{vid.title}</span>
                         </div>

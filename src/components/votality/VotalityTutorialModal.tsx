@@ -139,11 +139,10 @@ export const VotalityTutorialModal: React.FC<VotalityTutorialModalProps> = ({
           <button
             onClick={onClose}
             disabled={isCloseLocked}
-            className={`p-1.5 rounded-sm border transition-all ${
-              isCloseLocked
+            className={`p-1.5 rounded-sm border transition-all ${isCloseLocked
                 ? 'opacity-30 cursor-not-allowed border-[#333333] text-[#666666]'
                 : 'hover:bg-[#1a1a1a] text-[#888888] hover:text-[#FFFFFF] border-transparent hover:border-[#444444] cursor-pointer'
-            }`}
+              }`}
             title={isCloseLocked ? `Disponible en ${countdown}s` : 'Cerrar ventana'}
           >
             <X className="w-4 h-4" />
@@ -158,16 +157,14 @@ export const VotalityTutorialModal: React.FC<VotalityTutorialModalProps> = ({
               <button
                 key={vid.id}
                 onClick={() => setCurrentIndex(idx)}
-                className={`px-3 py-1.5 rounded-xs text-xs font-mono transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                  isActive
+                className={`px-3 py-1.5 rounded-xs text-xs font-mono transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${isActive
                     ? 'bg-[#FFFFFF] text-[#000000] font-bold shadow-md'
                     : 'bg-[#141414] text-[#888888] hover:text-[#FFFFFF] border border-[#222222] hover:border-[#444444]'
-                }`}
+                  }`}
               >
                 <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    isActive ? 'bg-[#00FF85]' : 'bg-[#555555]'
-                  }`}
+                  className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-[#00FF85]' : 'bg-[#555555]'
+                    }`}
                 />
                 <span>
                   {idx + 1}. {vid.title}
@@ -262,11 +259,10 @@ export const VotalityTutorialModal: React.FC<VotalityTutorialModalProps> = ({
               <button
                 key={idx}
                 onClick={() => setCurrentIndex(idx)}
-                className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                  idx === currentIndex
+                className={`h-1.5 rounded-full transition-all cursor-pointer ${idx === currentIndex
                     ? 'w-6 bg-[#00FF85]'
                     : 'w-2 bg-[#333333] hover:bg-[#666666]'
-                }`}
+                  }`}
                 title={`Ir al video ${idx + 1}`}
               />
             ))}
@@ -277,11 +273,10 @@ export const VotalityTutorialModal: React.FC<VotalityTutorialModalProps> = ({
             <button
               onClick={onClose}
               disabled={isCloseLocked}
-              className={`px-4 py-2 text-xs font-mono uppercase tracking-wider rounded-sm transition-all flex items-center gap-2 font-bold cursor-pointer ${
-                isCloseLocked
+              className={`px-4 py-2 text-xs font-mono uppercase tracking-wider rounded-sm transition-all flex items-center gap-2 font-bold cursor-pointer ${isCloseLocked
                   ? 'bg-[#181818] text-[#555555] border border-[#2a2a2a] cursor-not-allowed'
                   : 'bg-[#00FF85] hover:bg-[#00e075] text-[#000000] shadow-[0_0_12px_rgba(0,255,133,0.3)]'
-              }`}
+                }`}
             >
               {isCloseLocked ? (
                 <>

@@ -18,15 +18,19 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
   return (
     <header className="sticky top-0 z-50 bg-[#0a0a0a]/95 backdrop-blur-md border-b border-[#2e2e2e] transition-colors">
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-        
+
         {/* Brand Wordmark (Strictly Black & White) */}
-        <div 
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} 
+        <div
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           className="flex items-center gap-3 cursor-pointer group"
         >
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 bg-white rounded-[1px] rotate-45 inline-block shrink-0 shadow-[0_0_8px_rgba(255,255,255,0.7)]" />
-            <span className="text-xl font-bold tracking-[-0.03em] text-white font-sans uppercase">
+            <img
+              src="/assets/images/isotipo.png"
+              alt=""
+              className="h-7 w-auto shrink-0 object-contain mix-blend-screen"
+            />
+            <span className="text-xl font-bold tracking-[-0.03em] text-white font-sans">
               Votality
             </span>
           </div>
