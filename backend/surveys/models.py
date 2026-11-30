@@ -12,6 +12,7 @@ Arquitectura de Base de Datos Multi-Tenant por Alcance Territorial:
 import uuid
 import secrets
 from datetime import timedelta
+from django.conf import settings
 from django.db import models, transaction
 from django.utils import timezone
 from django.contrib.auth.models import AbstractUser
@@ -414,7 +415,7 @@ class TokenRecuperacionEmail(models.Model):
     """
     Modelo de token de recuperación de contraseña asociado directamente al usuario.
     """
-    usuario = models.OneToOneField(settings.AUTH_USER_MODEL if hasattr(settings, 'AUTH_USER_MODEL') else 'Usuario', on_delete=models.CASCADE, related_name='token_recuperacion')
+    usuario = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='token_recuperacion')
     codigo = models.CharField(max_length=6)
     usado = models.BooleanField(default=False)
     actualizado_el = models.DateTimeField(auto_now=True)
@@ -751,7 +752,7 @@ class Encuesta(models.Model):
                 campana=self.campana,
                 activo=True
             ).exists()
-            if not asignado and not (self.encuestador.rol in ['SUPERADMIN', 'ADMIN_CAMPANA']):
+            if not asignado and not self.encuestador.es_superadmin and self.campana.administrador_id != self.encuestador_id:
                 raise ValidationError(
                     _(f"El encuestador '{self.encuestador.username}' no tiene asignación activa en la campaña '{self.campana.nombre}'.")
                 )

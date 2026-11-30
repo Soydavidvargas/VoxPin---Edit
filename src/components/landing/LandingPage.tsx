@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUp,
   MapPin,
   X,
   Clock,
@@ -21,7 +22,6 @@ import {
 } from './CampaignPlansModal';
 import { LandingInterviewerModal } from './LandingInterviewerModal';
 import { UserSession } from '../auth/AuthPage';
-import { updateUserPlanInStore } from '../../utils/userStore';
 
 interface LandingPageProps {
   currentUser?: UserSession | null;
@@ -60,6 +60,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 }) => {
   const [isCampaignModalOpen, setIsCampaignModalOpen] = useState(false);
   const [isInterviewerModalOpen, setIsInterviewerModalOpen] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 250);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   // Detección estricta de plan de pago activo en la cuenta actual
   const currentPlanCode = (currentUser?.plan?.codigo || currentUser?.planTier || '').toUpperCase();
@@ -132,18 +140,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // Confirmación del cambio de plan (tras esperar los 5 segundos reglamentarios)
   const handleConfirmPlanChange = () => {
     if (!pendingPlanChange) return;
-
-    // Cancelar el plan actual para esta cuenta específica
-    if (currentUser?.email) {
-      const cleanEmail = currentUser.email.trim().toLowerCase();
-      try {
-        localStorage.removeItem(`votality_user_plan_${cleanEmail}`);
-        localStorage.removeItem('votality_user_plan');
-        localStorage.removeItem('votality_premium_paid');
-      } catch (e) {
-        console.error(e);
-      }
-    }
 
     const targetChange = pendingPlanChange;
     setPendingPlanChange(null);
@@ -245,20 +241,31 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         }}
       />
 
-      {/* Botón Flotante para regresar a la Mesa de Trabajo (Visible en todas las cuentas autenticadas) */}
-      {currentUser && (
-        <div className="fixed bottom-6 right-6 z-40 animate-in fade-in slide-in-from-bottom-4 duration-300">
+      {/* Botones Flotantes: Subir arriba (encima cuando hay sesión, abajo si no) + Volver a la Mesa de Trabajo */}
+      <div className="fixed bottom-6 right-6 z-40 flex flex-col items-end gap-2.5">
+        {showScrollTop && (
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="p-3.5 rounded-full bg-[#121212]/90 hover:bg-[#1f1f1f] text-white border border-[#3a3a3a] hover:border-[#00FF85] shadow-[0_4px_20px_rgba(0,0,0,0.6)] hover:scale-105 active:scale-95 transition-all cursor-pointer animate-in fade-in duration-200"
+            title="Subir al inicio de la página"
+          >
+            <ArrowUp className="w-4 h-4 text-[#00FF85]" />
+          </button>
+        )}
+
+        {currentUser && (
           <button
             onClick={onOpenWorkspace}
-            className="flex items-center gap-2.5 px-5 py-3.5 rounded-full bg-white text-black font-mono text-xs uppercase tracking-wider font-bold shadow-[0_4px_30px_rgba(255,255,255,0.4)] hover:bg-[#e5e5e5] hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-black group"
+            className="flex items-center gap-2.5 px-5 py-3.5 rounded-full bg-white text-black font-mono text-xs uppercase tracking-wider font-bold shadow-[0_4px_30px_rgba(255,255,255,0.4)] hover:bg-[#e5e5e5] hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-black group animate-in fade-in slide-in-from-bottom-4 duration-300"
             title="Volver a mi mesa de trabajo / mapa"
           >
             <MapPin className="w-4 h-4 text-[#00FF85] group-hover:scale-110 transition-transform" />
             <span>Volver a mi Mesa de Trabajo</span>
             <ArrowRight className="w-4 h-4 stroke-[2.5]" />
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Modal de Advertencia "¿Está Seguro?" con debilitación de 5 segundos para cambio de plan */}
       {pendingPlanChange && (
@@ -295,7 +302,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <span className="text-[#D4AF37] font-bold">{newPlanName}</span>
                 </div>
                 <div className="text-[11px] text-[#e0e0e0] pt-1">
-                  Al confirmar el cambio, <strong className="text-red-400">tu plan actual se cancelará</strong> y serás transferido a los métodos de pago para adquirir tu nueva licencia. Una vez completado el pago, tu cuenta dispondrá de inmediato de las nuevas funciones y límites.
+                  Tu plan actual seguirá activo hasta que se confirme el pago de la nueva licencia. Después verás las funciones y límites del nuevo plan.
                 </div>
               </div>
             </div>

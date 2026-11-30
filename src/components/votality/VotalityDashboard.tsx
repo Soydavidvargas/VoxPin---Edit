@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Users,
   BarChart2,
-  Radio,
   CheckCircle2,
   ShieldAlert,
   Sparkles,
@@ -11,6 +11,8 @@ import {
   RefreshCw,
   Smartphone,
   Plus,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   AdminPlanTier,
@@ -26,7 +28,6 @@ import {
 import {
   INITIAL_CENSUS_SECTORS,
   INITIAL_FORM_FIELDS,
-  INITIAL_INTERVIEWERS,
 } from '../../data/votalityMock';
 import { VotalityNavbar, VotalityFilterSelection } from './VotalityNavbar';
 import { VotalityMap } from './VotalityMap';
@@ -40,38 +41,40 @@ import { VotalityInvitationsModal } from './VotalityInvitationsModal';
 import { VotalityTutorialModal } from './VotalityTutorialModal';
 import { VotalityPinDetailDrawer } from './VotalityPinDetailDrawer';
 import { VotalityRelocateModal } from './VotalityRelocateModal';
-import { VotalityAddonPaymentModal } from './VotalityAddonPaymentModal';
-import { VotalityPremiumPaymentModal } from './VotalityPremiumPaymentModal';
 import { ScreenProtectionGuard } from '../security/ScreenProtectionGuard';
 import {
+  COLOMBIA_MUNICIPIOS,
+  normalizeMunicipalName,
   searchTerritorialLocal,
   fetchReverseGeocode,
   reverseGeocodeLocal,
   GeoSearchResult,
   GeoSuggestItem,
 } from '../../data/colombiaTerritoryData';
+import { geocodeCascade } from '../../services/geocodingService';
+import { parseColombianAddress } from '../../utils/addressParser';
 
 import { UserSession } from '../auth/AuthPage';
-import { updateUserPlanInStore } from '../../utils/userStore';
+import {
+  eliminarEntrevistadorCampana,
+  obtenerEquipoCampana,
+  type EntrevistadorActivo,
+} from '../../utils/invitationService';
 
 interface VotalityDashboardProps {
   currentUser?: UserSession | null;
   onLogout?: () => void;
   onNavigateToJoin?: (token: string) => void;
-  onOpenUpgradeModal?: () => void;
   onUpdateProjectName?: (projectName: string) => void;
   onNavigateToLanding?: () => void;
 }
 
-function resolveUserRoleAndTier(
-  user?: UserSession | null,
-  overridePlan?: string | null
-): { role: UserRole; tier: AdminPlanTier } {
+function resolveUserRoleAndTier(user?: UserSession | null): { role: UserRole; tier: AdminPlanTier } {
   if (!user) {
     return { role: 'admin', tier: 'comunal' };
   }
   const roleUpper = (user.role || '').toUpperCase();
-  const planUpper = (overridePlan || user.plan?.codigo || user.planTier || '').toUpperCase();
+  const planUpper = (user.plan?.codigo || user.planTier || '').toUpperCase();
 
   if (roleUpper === 'ENCUESTADOR') {
     return { role: 'encuestador', tier: 'comunal' };
@@ -117,87 +120,14 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
   currentUser,
   onLogout, 
   onNavigateToJoin,
-  onOpenUpgradeModal,
   onUpdateProjectName,
   onNavigateToLanding,
 }) => {
-  // Plan Override para activación inmediata de Suscripción Premium en vivo (estrictamente por cuenta individual)
-  const [activePlanOverride, setActivePlanOverride] = useState<string | null>(() => {
-    try {
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('votality_user_plan');
-        localStorage.removeItem('votality_premium_paid');
-      }
-      if (currentUser?.email) {
-        return localStorage.getItem(`votality_user_plan_${currentUser.email.trim().toLowerCase()}`);
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  });
-
-  // Mantener sincronizado el plan con la cuenta autenticada actual y evitar fugas entre cuentas
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('votality_user_plan');
-      localStorage.removeItem('votality_premium_paid');
-    }
-    if (currentUser?.email) {
-      const planForUser = localStorage.getItem(`votality_user_plan_${currentUser.email.trim().toLowerCase()}`);
-      setActivePlanOverride(planForUser);
-    } else {
-      setActivePlanOverride(null);
-    }
-  }, [currentUser?.email]);
-
-  // Role & Plan State derived strictly from authenticated user session + override
-  const { role: currentRole, tier: adminTier } = resolveUserRoleAndTier(
-    currentUser,
-    activePlanOverride
-  );
+  const navigate = useNavigate();
+  const { role: currentRole, tier: adminTier } = resolveUserRoleAndTier(currentUser);
 
   // Nombre del Proyecto ingresado por el usuario (aplica para los 4 planes)
-  const [projectName, setProjectName] = useState<string>(() => {
-    return (
-      currentUser?.projectName ||
-      currentUser?.proyecto_nombre ||
-      localStorage.getItem(`votality_project_${currentUser?.email || 'default'}`) ||
-      localStorage.getItem(`voxpin_project_${currentUser?.email || 'default'}`) ||
-      (currentRole === 'encuestador' ? localStorage.getItem('votality_last_project_name') || localStorage.getItem('voxpin_last_project_name') || '' : '')
-    );
-  });
-
-  // Si el usuario es un encuestador y aún no tiene nombre de proyecto local, consultamos la sesión de su campaña
-  useEffect(() => {
-    if (currentRole === 'encuestador' && !projectName) {
-      const fetchSession = async () => {
-        try {
-          const res = await fetch('/api/v1/encuestador/session/');
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.proyecto?.nombre) {
-              setProjectName(data.proyecto.nombre);
-              if (onUpdateProjectName) {
-                onUpdateProjectName(data.proyecto.nombre);
-              }
-              return;
-            }
-          }
-        } catch {
-          // Continuar a fallback
-        }
-        const fallback =
-          localStorage.getItem('votality_last_project_name') ||
-          localStorage.getItem('voxpin_last_project_name') ||
-          '';
-        if (fallback) {
-          setProjectName(fallback);
-        }
-      };
-      fetchSession();
-    }
-  }, [currentRole, projectName, onUpdateProjectName]);
+  const projectName = currentUser?.projectName || currentUser?.proyecto_nombre || '';
 
   // Sectors & Active Selection
   const [sectors] = useState<CensusSectorData[]>(INITIAL_CENSUS_SECTORS);
@@ -205,7 +135,8 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
   const [mapCenter, setMapCenter] = useState<[number, number]>(INITIAL_CENSUS_SECTORS[0].center);
 
   // Interviewers Data (Quotas)
-  const [interviewers, setInterviewers] = useState<Interviewer[]>(INITIAL_INTERVIEWERS);
+  const [interviewers, setInterviewers] = useState<Interviewer[]>([]);
+  const teamRevision = useRef(0);
 
   // Identificador único de campaña (campana_id) para el Mapa Único Maestro por API
   const tenantId = useMemo(() => {
@@ -215,6 +146,34 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
       (currentUser?.id ? `camp_${currentUser.id}` : 'camp_master_departamental')
     );
   }, [currentUser]);
+
+  const syncInterviewers = useCallback((active: EntrevistadorActivo[]) => {
+    teamRevision.current++;
+    setInterviewers(active.map((person) => ({
+      id: person.id,
+      name: person.nombre_completo,
+      email: person.email || '',
+      phone: person.telefono || '',
+      registeredAt: '',
+      sessionToken: '',
+      totalSurveys: person.totalSurveys || 0,
+      isActive: true,
+    })));
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser?.token || currentRole !== 'admin') return;
+    const revision = ++teamRevision.current;
+    setInterviewers([]);
+    obtenerEquipoCampana(tenantId, currentUser.token).then((team) => {
+      if (revision === teamRevision.current) syncInterviewers(team.activos);
+    }).catch((error) => {
+      if (revision === teamRevision.current) console.error('No se pudo cargar el equipo de la campaña:', error);
+    });
+    return () => {
+      teamRevision.current++;
+    };
+  }, [currentRole, currentUser?.token, syncInterviewers, tenantId]);
 
   // Plantillas de Encuesta gestionadas directamente contra la API en la nube (cero almacenamiento offline)
   const [templates, setTemplates] = useState<SurveyTemplate[]>([]);
@@ -229,6 +188,8 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
 
   // Pines georreferenciados cargados EXCLUSIVAMENTE desde la API en la nube (cero localStorage / offline en Web)
   const [pins, setPins] = useState<SurveyRecord[]>([]);
+  const surveyMutation = useRef(0);
+  const surveyFetch = useRef(0);
   const [isSyncingApi, setIsSyncingApi] = useState<boolean>(false);
 
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
@@ -264,7 +225,9 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
 
   // Carga directa desde la API en la nube: Pines vinculados únicamente al campana_id del Administrador
   const fetchCloudSurveys = useCallback(async (showFeedback = false) => {
-    setIsSyncingApi(true);
+    const change = surveyMutation.current;
+    const request = ++surveyFetch.current;
+    if (showFeedback) setIsSyncingApi(true);
     try {
       const res = await fetch(`/api/v1/surveys/?campana_id=${encodeURIComponent(tenantId)}`, {
         cache: 'no-store',
@@ -280,9 +243,9 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
       const cloudSurveys: SurveyRecord[] = Array.isArray(data?.results)
         ? data.results.filter((s: SurveyRecord) => !s.campaignId || s.campaignId === tenantId)
         : [];
-      setPins(cloudSurveys);
+      if (change === surveyMutation.current && request === surveyFetch.current) setPins(cloudSurveys);
       if (showFeedback) {
-        showToast(`Mapa sincronizado con la nube (${cloudSurveys.length} pines en campaña).`, 'info');
+        showToast(`Mapa actualizado. ${cloudSurveys.length} encuestas.`, 'info');
       }
     } catch (err) {
       console.error('Error cargando encuestas desde la API en la nube:', err);
@@ -290,7 +253,7 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
         showToast('No se pudo conectar con la API en la nube. Verifica tu conexión.', 'alert');
       }
     } finally {
-      setIsSyncingApi(false);
+      if (showFeedback) setIsSyncingApi(false);
     }
   }, [tenantId, currentUser?.token]);
 
@@ -319,6 +282,14 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
     fetchCloudSurveys(false);
     fetchCloudTemplates();
   }, [fetchCloudSurveys, fetchCloudTemplates]);
+
+  useEffect(() => {
+    if (!currentUser?.token) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void fetchCloudSurveys();
+    }, 15000);
+    return () => window.clearInterval(interval);
+  }, [currentUser?.token, fetchCloudSurveys]);
 
   // Guardar o crear plantilla directamente en la nube
   const handleSaveTemplateToCloud = async (
@@ -474,83 +445,22 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
 
   // Modals Visibility
   const [isCaptureOpen, setIsCaptureOpen] = useState(false);
-  const [isFormEditorOpen, setIsFormEditorOpen] = useState(false);
+  const initialPanel = new URLSearchParams(window.location.search).get('panel');
+  const [isFormEditorOpen, setIsFormEditorOpen] = useState(initialPanel === 'formularios');
   const [isRespondentsOpen, setIsRespondentsOpen] = useState(false);
-  const [isStatisticsOpen, setIsStatisticsOpen] = useState(false);
+  const [isStatisticsOpen, setIsStatisticsOpen] = useState(initialPanel === 'estadisticas');
   const [isUpgradeOpen, setIsUpgradeOpen] = useState(false);
-  const [isPremiumPaymentOpen, setIsPremiumPaymentOpen] = useState(false);
   const [isInvitationsOpen, setIsInvitationsOpen] = useState(false);
   const [isTutorialOpen, setIsTutorialOpen] = useState(false);
-  const [isFirstTimeTutorial, setIsFirstTimeTutorial] = useState(false);
+  const [hideMapControls, setHideMapControls] = useState(false);
 
   // Manejo de actualización de plan: Si el usuario está en Plan Gratis, se le envía a pagar el Plan Premium
   const handleOpenUpgrade = () => {
     if (currentRole === 'free') {
-      setIsPremiumPaymentOpen(true);
-    } else if (onOpenUpgradeModal) {
-      onOpenUpgradeModal();
+      navigate('/pago?plan=premium');
     } else {
       setIsUpgradeOpen(true);
     }
-  };
-
-  // Confirmación de pago y activación en vivo del Plan Premium (estrictamente para esta cuenta individual)
-  const handleConfirmPremiumPayment = () => {
-    setIsPremiumPaymentOpen(false);
-    if (currentUser?.email) {
-      const cleanEmail = currentUser.email.trim().toLowerCase();
-      setActivePlanOverride('PREMIUM');
-      try {
-        localStorage.setItem(`votality_user_plan_${cleanEmail}`, 'PREMIUM');
-        localStorage.removeItem('votality_user_plan');
-        updateUserPlanInStore(cleanEmail, 'PREMIUM');
-        const updatedUser = {
-          ...currentUser,
-          planTier: 'PREMIUM',
-          role: 'ADMIN_CAMPANA',
-          plan: {
-            codigo: 'PREMIUM',
-            nombre: 'Plan Premium',
-            limite_encuestadores: 30,
-            limite_pines: 1000,
-          },
-        };
-        localStorage.setItem('votality_user', JSON.stringify(updatedUser));
-      } catch (e) {
-        console.error(e);
-      }
-    }
-    showToast(
-      '¡Suscripción al Plan Premium activada exitosamente para tu cuenta! Has desbloqueado 30 encuestadores, 1.000 pines y reportes analíticos.',
-      'info'
-    );
-  };
-
-  // Apertura automática del tutorial en el primer ingreso al mapa tras autenticarse
-  useEffect(() => {
-    const userKey = `votality_tutorial_seen_${currentUser?.email || currentUser?.id || 'guest'}`;
-    const globalKey = 'votality_tutorial_seen';
-    const seen = localStorage.getItem(userKey) || localStorage.getItem(globalKey);
-    if (!seen) {
-      setIsFirstTimeTutorial(true);
-      setIsTutorialOpen(true);
-    }
-  }, [currentUser?.email, currentUser?.id]);
-
-  const handleCloseTutorial = () => {
-    setIsTutorialOpen(false);
-    const userKey = `votality_tutorial_seen_${currentUser?.email || currentUser?.id || 'guest'}`;
-    try {
-      localStorage.setItem(userKey, 'true');
-      localStorage.setItem('votality_tutorial_seen', 'true');
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleOpenTutorialFromProfile = () => {
-    setIsFirstTimeTutorial(false);
-    setIsTutorialOpen(true);
   };
 
   // Real-time Toast Notifications (B&W)
@@ -566,45 +476,51 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
   const currentPlan = currentRole === 'free' ? PLAN_CONFIGS.free : PLAN_CONFIGS[adminTier];
 
   // Gestión de Paquetes Adicionales de 1.000 Pines ($350.000 COP cada uno, máx 3 compras)
-  const [isAddonPaymentOpen, setIsAddonPaymentOpen] = useState(false);
-  const addonStorageKey = `votality_addon_packs_${currentUser?.email || 'default'}`;
-  const [purchasedAddonPacks, setPurchasedAddonPacks] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem(addonStorageKey);
-      return saved ? Math.min(3, Math.max(0, parseInt(saved, 10))) : 0;
-    } catch {
-      return 0;
-    }
-  });
-
+  const purchasedAddonPacks = currentUser?.addonPacks ?? 0;
   const maxPinsAllowed = currentPlan.maxPins + purchasedAddonPacks * 1000;
 
-  const handleCompleteAddonPurchase = () => {
-    if (purchasedAddonPacks >= 3) {
-      showToast('Límite de compras adicionales alcanzado (3 de 3 paquetes).', 'alert');
-      return;
-    }
-    const nextCount = purchasedAddonPacks + 1;
-    setPurchasedAddonPacks(nextCount);
-    try {
-      localStorage.setItem(addonStorageKey, nextCount.toString());
-    } catch (e) {
-      console.error(e);
-    }
-    setIsAddonPaymentOpen(false);
-    showToast(
-      `¡Pago de $350.000 COP completado con éxito! Se han aumentado 1.000 pines a tu campaña (Nueva capacidad: ${(currentPlan.maxPins + nextCount * 1000).toLocaleString('es-CO')} pines).`,
-      'info'
-    );
-  };
-
-  // Búsqueda Territorial Local en PostGIS (Endpoint interno /api/v1/geosearch/ sin APIs externas)
+  const mapSearchRevision = useRef(0);
   const handleGeocodeSearch = async (query: string) => {
     const q = query.trim();
     if (!q) return;
 
+    const revision = ++mapSearchRevision.current;
     setIsGeocoding(true);
     try {
+      const [address, ...placeParts] = q.split(',').map((part) => part.trim()).filter(Boolean);
+      if (/\d/.test(address) && parseColombianAddress(address).tipo_via) {
+        const parts = placeParts.filter((part) => normalizeMunicipalName(part) !== 'colombia');
+        const town = COLOMBIA_MUNICIPIOS.filter((item) => {
+          const city = normalizeMunicipalName(item.nombre || '');
+          const region = normalizeMunicipalName(item.departamento || '');
+          const last = normalizeMunicipalName(parts.at(-1) || '');
+          const before = normalizeMunicipalName(parts.at(-2) || '');
+          return city === last || (city === before && last === region);
+        });
+        if (town.length !== 1) {
+          showToast('Escribe la dirección, el municipio y el departamento separados por comas.', 'alert');
+          return;
+        }
+        const match = town[0];
+        const hasRegion = parts.length >= 2 &&
+          normalizeMunicipalName(parts.at(-2) || '') === normalizeMunicipalName(match.nombre || '') &&
+          normalizeMunicipalName(parts.at(-1) || '') === normalizeMunicipalName(match.departamento || '');
+        const result = await geocodeCascade({
+          direccionTexto: address,
+          municipio: match.nombre!,
+          departamento: match.departamento!,
+          barrio: parts.slice(0, hasRegion ? -2 : -1).join(', '),
+        }, null, { token: currentUser?.token });
+        if (revision !== mapSearchRevision.current) return;
+        const point = result.selected;
+        const type = point.step === 'e_barrio_centro' ? 'barrio' :
+          point.precision === 'SOLO_MUNICIPIO' ? 'municipality' : 'address';
+        setSearchTarget({ lat: point.lat, lng: point.lng, label: point.label, type,
+          zoomLevel: type === 'address' ? 18 : type === 'barrio' ? 16 : 13 });
+        setMapCenter([point.lat, point.lng]);
+        showToast(result.explanation, point.precision === 'EXACTA' && !result.hasTieConflict ? 'info' : 'alert');
+        return;
+      }
       let data: GeoSearchResult | null = null;
 
       // 1. Consumir el endpoint interno en Django / PostGIS
@@ -621,7 +537,7 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
         // En caso de que el backend local no esté levantado, utilizar el fallback PostGIS local
       }
 
-      // 2. Fallback de alta velocidad con base territorial local
+      if (revision !== mapSearchRevision.current) return;
       if (!data) {
         data = searchTerritorialLocal(q);
       }
@@ -703,18 +619,23 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
         `Localizado en mapa: ${target.label} (${labelTipo})`,
         'info'
       );
-    } catch (err) {
+    } catch {
+      if (revision !== mapSearchRevision.current) return;
       showToast(
         'Dirección no encontrada en Colombia. Por favor verifique los datos.',
         'alert'
       );
     } finally {
-      setIsGeocoding(false);
+      if (revision === mapSearchRevision.current) setIsGeocoding(false);
     }
   };
 
   // Handle Selection from Google-style Predictive Dropdown
   const handleSelectSuggestion = (item: GeoSuggestItem) => {
+    if (item.tipo === 'direccion') {
+      void handleGeocodeSearch(item.display_name || item.label);
+      return;
+    }
     if (item.lat !== undefined && item.lon !== undefined) {
       const category: SearchLocationTarget['type'] =
         item.tipo === 'departamento'
@@ -791,41 +712,41 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
     showToast(`Mapa centrado en: ${sector.name} (${sector.municipality})`, 'info');
   };
 
-  // Handle Delete Interviewer (Action: Confirmation -> DELETE -> Revoke session/token -> Release quota)
-  const handleDeleteInterviewer = (id: string) => {
+  const handleDeleteInterviewer = async (id: string) => {
     const target = interviewers.find((i) => i.id === id);
     if (!target) return;
 
-    // Simulate backend DELETE request with session token revocation
-    setInterviewers((prev) => prev.filter((i) => i.id !== id));
-    showToast(
-      `Encuestador ${target.name} eliminado. Sesión y token ${target.sessionToken} revocados al instante. Cupo liberado.`,
-      'alert'
-    );
+    try {
+      await eliminarEntrevistadorCampana(id, currentUser?.token);
+      teamRevision.current++;
+      setInterviewers((prev) => prev.filter((i) => i.id !== id));
+      showToast(`Se desvinculó a ${target.name} de la campaña.`, 'info');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'No se pudo desvincular al encuestador.', 'alert');
+    }
   };
 
   // Manejador para editar encuesta directamente contra la base de datos en la nube (cero almacenamiento offline)
   const handleUpdateSurvey = async (updatedRecord: SurveyRecord) => {
-    try {
-      const res = await fetch(`/api/v1/surveys/${encodeURIComponent(updatedRecord.id)}/`, {
-        method: 'PUT',
-        cache: 'no-store',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Campaign-Id': tenantId,
-          ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
-        },
-        body: JSON.stringify(updatedRecord),
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      setPins((prev) => prev.map((p) => (p.id === updatedRecord.id ? updatedRecord : p)));
-      showToast(`Información de "${updatedRecord.name}" actualizada en la base de datos en la nube.`, 'info');
-    } catch (e) {
-      console.error('Error actualizando encuesta en la nube:', e);
-      showToast('Error al actualizar el registro en la nube. Verifica tu conexión.', 'alert');
+    const res = await fetch(`/api/v1/surveys/${encodeURIComponent(updatedRecord.id)}/`, {
+      method: 'PUT',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Campaign-Id': tenantId,
+        ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
+      },
+      body: JSON.stringify(updatedRecord),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data?.detail || data?.error || 'No se pudo actualizar la encuesta.');
     }
+    const savedRecord: SurveyRecord = data?.data?.id === updatedRecord.id ? data.data : updatedRecord;
+    surveyMutation.current++;
+    setPins((prev) => prev.map((p) => (p.id === savedRecord.id ? savedRecord : p)));
+    setInspectedPin((pin) => pin?.id === savedRecord.id ? savedRecord : pin);
+    return savedRecord;
   };
 
   // Guardar nueva encuesta directamente en la nube al pulsar "+" y pintar de inmediato en el mapa
@@ -842,8 +763,8 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
         plantilla_id: targetPlantillaId,
         plantillaId: targetPlantillaId,
         cedula: (surveyData as any).cedula || surveyData.answers?.cedula || '',
-        habeas_data_aceptado: surveyData.habeasDataAceptado ?? true,
-        habeasDataAceptado: surveyData.habeasDataAceptado ?? true,
+        habeas_data_aceptado: surveyData.habeasDataAceptado === true,
+        habeasDataAceptado: surveyData.habeasDataAceptado === true,
         createdAt: new Date().toISOString(),
       };
 
@@ -852,7 +773,7 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
         headers: {
           'Content-Type': 'application/json',
           'X-Campaign-Id': tenantId,
-          ...(currentUser?.token ? { Authorization: `Bearer ${currentUser.token}` } : {}),
+          ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
         },
         body: JSON.stringify(payload),
       });
@@ -863,19 +784,17 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
       }
 
       const resData = await res.json();
-      const newPin: SurveyRecord = resData.data || {
-        id: resData.id || `pin-${Date.now()}`,
-        ...payload,
-        createdAt: new Date().toISOString(),
-      };
+      const savedId = resData?.data?.id || resData?.id;
+      if (!savedId) throw new Error('La API no confirmó el identificador de la encuesta.');
+      const newPin: SurveyRecord = { ...payload, ...resData.data, id: savedId };
 
       // Inserción reactiva inmediata en la capa del mapa
+      surveyMutation.current++;
       setPins((prev) => [newPin, ...prev.filter((p) => p.id !== newPin.id)]);
       setSelectedPinId(newPin.id);
       setInspectedPin(newPin);
       setMapCenter([newPin.lat, newPin.lng]);
-      showToast(`Encuesta de "${newPin.name}" registrada en la nube. Pin visible en mapa.`, 'info');
-      setIsCaptureOpen(false);
+      showToast(`Encuesta de ${newPin.name} guardada.`, 'info');
     } catch (err: any) {
       console.error('Error al guardar encuesta en nube:', err);
       showToast(err.message || 'Error al persistir encuesta en la nube', 'alert');
@@ -885,14 +804,13 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
 
   // Estados para Movimiento y Corrección Auditada de Pines
   const [movingPinRecord, setMovingPinRecord] = useState<SurveyRecord | null>(null);
-  const [movingPinNewCoords, setMovingPinNewCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [movingPinReason, setMovingPinReason] = useState<string>('Corrección de precisión en puerta');
-  const [movingPinClusterScope, setMovingPinClusterScope] = useState<'solo_registro' | 'todo_el_predio'>('solo_registro');
+  const [movingPinGroupIds, setMovingPinGroupIds] = useState<Set<string>>(() => new Set());
 
   const handleStartMovePin = (pin: SurveyRecord) => {
     setMovingPinRecord(pin);
-    setMovingPinNewCoords({ lat: pin.lat, lng: pin.lng });
-    setMovingPinReason('Corrección de precisión en puerta');
+    setMovingPinGroupIds(new Set(pins.filter(
+      (p) => Math.abs(p.lat - pin.lat) < 0.00008 && Math.abs(p.lng - pin.lng) < 0.00008
+    ).map((p) => p.id)));
     showToast(`Modo edición activo: Ajusta las coordenadas del pin de ${pin.name}.`, 'info');
   };
 
@@ -915,105 +833,83 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
     scope: 'solo_registro' | 'todo_el_predio';
     reason: string;
   }) => {
-    if (!movingPinRecord) return;
+    if (!movingPinRecord) throw new Error('Selecciona el pin que quieres reubicar.');
+    const affected = pins.filter((pin) => scope === 'todo_el_predio'
+      ? movingPinGroupIds.has(pin.id)
+      : pin.id === movingPinRecord.id);
+    if (!affected.length) throw new Error('La encuesta seleccionada ya no está disponible.');
 
-    // Validar bounds de Colombia
-    if (newLat < -4.3 || newLat > 13.5 || newLng < -81.8 || newLng > -66.8) {
-      showToast('La nueva ubicación se encuentra fuera de Colombia.', 'alert');
-      return;
-    }
+    let failed = 0;
+    for (const pin of affected) {
+      const address = newAddress || pin.address;
+      const barrio = newBarrio || pin.barrio;
+      const municipio = newMunicipio || pin.municipio;
+      const departamento = newDepartamento || pin.departamento;
+      if (pin.lat === newLat && pin.lng === newLng && pin.address === address &&
+        pin.barrio === barrio && pin.municipio === municipio && pin.departamento === departamento) continue;
 
-    const auditEntry = {
-      fecha: new Date().toISOString(),
-      corregidoPor: currentUser?.name || 'Administrador',
-      ubicacionAnterior: { lat: movingPinRecord.lat, lng: movingPinRecord.lng },
-      ubicacionNueva: { lat: newLat, lng: newLng },
-      motivo: reason,
-    };
-
-    if (scope === 'todo_el_predio') {
-      const origLat = movingPinRecord.lat;
-      const origLng = movingPinRecord.lng;
-
-      const affected = pins.filter(
-        (p) => Math.abs(p.lat - origLat) < 0.00008 && Math.abs(p.lng - origLng) < 0.00008
-      );
-      for (const p of affected) {
-        await handleUpdateSurvey({
-          ...p,
-          lat: newLat,
-          lng: newLng,
-          address: newAddress || p.address,
-          barrio: newBarrio || p.barrio,
-          municipio: newMunicipio || p.municipio,
-          departamento: newDepartamento || p.departamento,
-          fuente: 'ajuste_manual',
-          auditTrail: [...(p.auditTrail || []), auditEntry],
-          answers: {
-            ...p.answers,
-            direccion: newAddress || p.address,
-            barrio: newBarrio || p.barrio || '',
-            municipio: newMunicipio || p.municipio || '',
-            departamento: newDepartamento || p.departamento || '',
-            fuente_ubicacion: 'ajuste_manual',
-          },
-        });
-      }
-      showToast(`Todo el predio (${movingPinRecord.name} y encuestados vinculados) ha sido reubicado en la nube.`, 'info');
-    } else {
       const updated: SurveyRecord = {
-        ...movingPinRecord,
+        ...pin,
         lat: newLat,
         lng: newLng,
-        address: newAddress || movingPinRecord.address,
-        barrio: newBarrio || movingPinRecord.barrio,
-        municipio: newMunicipio || movingPinRecord.municipio,
-        departamento: newDepartamento || movingPinRecord.departamento,
+        address,
+        barrio,
+        municipio,
+        departamento,
         fuente: 'ajuste_manual',
-        auditTrail: [...(movingPinRecord.auditTrail || []), auditEntry],
+        auditTrail: [...(pin.auditTrail || []), {
+          fecha: new Date().toISOString(),
+          corregidoPor: currentUser?.name || 'Administrador',
+          ubicacionAnterior: { lat: pin.lat, lng: pin.lng },
+          ubicacionNueva: { lat: newLat, lng: newLng },
+          motivo: reason,
+        }],
         answers: {
-          ...movingPinRecord.answers,
-          direccion: newAddress || movingPinRecord.address,
-          barrio: newBarrio || movingPinRecord.barrio || '',
-          municipio: newMunicipio || movingPinRecord.municipio || '',
-          departamento: newDepartamento || movingPinRecord.departamento || '',
+          ...pin.answers,
+          direccion: address,
+          barrio: barrio || '',
+          municipio: municipio || '',
+          departamento: departamento || '',
           fuente_ubicacion: 'ajuste_manual',
         },
       };
-      await handleUpdateSurvey(updated);
-      showToast(`Pin de ${movingPinRecord.name} reubicado exitosamente en la nube.`, 'info');
+      try {
+        await handleUpdateSurvey(updated);
+      } catch (error) {
+        if (scope === 'solo_registro') throw error;
+        failed++;
+      }
     }
 
+    if (failed) throw new Error(`Quedaron ${failed} de ${affected.length} encuestas por reubicar. Puedes reintentar.`);
+    showToast(scope === 'todo_el_predio'
+      ? `Ubicación actualizada para ${affected.length} encuestas del predio.`
+      : `Ubicación actualizada para ${movingPinRecord.name}.`, 'info');
     setMapCenter([newLat, newLng]);
     setMovingPinRecord(null);
-    setMovingPinNewCoords(null);
   };
 
   const handleDeleteSurvey = async (surveyId: string) => {
     const target = pins.find((p) => p.id === surveyId);
     const targetName = target ? target.name : 'la encuesta';
 
-    try {
-      const res = await fetch(`/api/v1/surveys/${encodeURIComponent(surveyId)}/`, {
-        method: 'DELETE',
-        cache: 'no-store',
-        headers: {
-          'X-Campaign-Id': tenantId,
-          ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
-        },
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      setPins((prev) => prev.filter((p) => p.id !== surveyId));
-      if (selectedPinId === surveyId) {
-        setSelectedPinId(null);
-      }
-      showToast(`"${targetName}" eliminada permanentemente de la base de datos en la nube.`, 'alert');
-    } catch (e) {
-      console.error('Error eliminando encuesta en BD:', e);
-      showToast('Error al eliminar el registro en la nube. Verifica tu conexión.', 'alert');
+    const res = await fetch(`/api/v1/surveys/${encodeURIComponent(surveyId)}/`, {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: {
+        'X-Campaign-Id': tenantId,
+        ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
+      },
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new Error(data?.detail || data?.error || 'No se pudo eliminar la encuesta.');
     }
+    surveyMutation.current++;
+    setPins((prev) => prev.filter((p) => p.id !== surveyId));
+    setSelectedPinId((id) => id === surveyId ? null : id);
+    setInspectedPin((pin) => pin?.id === surveyId ? null : pin);
+    showToast(`"${targetName}" eliminada permanentemente de la base de datos en la nube.`, 'alert');
   };
 
   // Geocodificación Inversa Bidireccional (GPS / Pin Drag -> Barra de Filtro y Formulario)
@@ -1091,7 +987,8 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
         onNavigateToLanding={onNavigateToLanding || (() => (window.location.href = '/'))}
         projectName={projectName}
         currentUser={currentUser}
-        onOpenTutorial={handleOpenTutorialFromProfile}
+        sessionToken={currentUser?.token}
+        onOpenTutorial={() => setIsTutorialOpen(true)}
         pins={pins}
         activeFilter={activeFilter}
         onApplyFilter={handleApplyFilter}
@@ -1201,52 +1098,50 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
         {movingPinRecord && (
           <VotalityRelocateModal
             pin={movingPinRecord}
-            onClose={() => {
-              setMovingPinRecord(null);
-              setMovingPinNewCoords(null);
-            }}
+            sessionToken={currentUser?.token}
+            onClose={() => setMovingPinRecord(null)}
             onConfirmRelocation={handleConfirmRelocation}
           />
         )}
 
         {/* Indicador de Mapa Único por API en la Nube y Botón Comprar 1.000 Pines Más */}
+        {!hideMapControls && (
         <div className="absolute top-4 left-4 z-20 flex flex-col items-start gap-2">
           {/* Badge de Sincronización Directa en la Nube */}
-          <div className="bg-[#000000]/90 backdrop-blur-sm border border-[#333333] px-3 py-1.5 rounded-sm flex items-center gap-2 text-[10px] font-mono text-[#aaaaaa] shadow-lg select-none">
-            <Radio className="w-3.5 h-3.5 text-[#00FF85] animate-pulse" />
-            <span className="text-[#FFFFFF] font-bold tracking-wider">API NUBE • MAPA ÚNICO</span>
+          <div className="bg-[#000000]/90 backdrop-blur-sm border border-[#333333] px-2 py-0.5 rounded-md flex flex-wrap items-center gap-2 text-xs text-[#aaaaaa] shadow-lg select-none">
+            <span className="text-[#FFFFFF] font-medium">Lugares</span>
             <span className="text-[#444444]">|</span>
             <span className="text-[#FFFFFF] font-bold">
-              {uniquePinLocationsCount} / {maxPinsAllowed.toLocaleString('es-CO')} PINES
+              {uniquePinLocationsCount} / {maxPinsAllowed.toLocaleString('es-CO')}
             </span>
             {purchasedAddonPacks > 0 && (
               <span className="text-[9px] text-amber-300 bg-amber-950/70 border border-[#D4AF37]/50 px-1.5 py-0.2 rounded-xs font-bold">
-                (+{(purchasedAddonPacks * 1000).toLocaleString('es-CO')} PINES EXTRA)
+                (+{(purchasedAddonPacks * 1000).toLocaleString('es-CO')} lugares extra)
               </span>
             )}
             {pins.length > uniquePinLocationsCount && (
               <span className="text-[9px] text-[#888888] bg-[#1a1a1a] px-1 py-0.2 rounded-xs">
-                ({pins.length} encuestas acumuladas)
+                {pins.length} encuestas
               </span>
             )}
             <button
               type="button"
               onClick={() => fetchCloudSurveys(true)}
               disabled={isSyncingApi}
-              className="ml-1 px-1.5 py-0.5 bg-[#141414] hover:bg-white text-[#cccccc] hover:text-black border border-[#333333] rounded-xs flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
-              title="Recargar pines directamente desde la API en la nube"
+              className="ml-1 min-h-10 px-2 py-1 bg-[#141414] hover:bg-white text-[#cccccc] hover:text-black border border-[#333333] rounded-xs flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+              title="Actualizar encuestas"
             >
               <RefreshCw className={`w-3 h-3 ${isSyncingApi ? 'animate-spin' : ''}`} />
-              <span>Sync</span>
+              <span>Actualizar</span>
             </button>
           </div>
 
           {/* Botón: Comprar 1.000 Pines más con marco dorado (Solo hasta 3 compras, sin precio en el botón) */}
-          {currentRole !== 'encuestador' && (
+          {currentRole === 'admin' && (
             purchasedAddonPacks < 3 ? (
               <button
                 id="btn-comprar-pines-addon"
-                onClick={() => setIsAddonPaymentOpen(true)}
+                onClick={() => navigate('/pago?plan=addon_1000')}
                 className="flex items-center gap-2 px-3 py-1.5 bg-[#000000]/95 hover:bg-[#1a1505] text-[#F59E0B] hover:text-[#FBBF24] border-2 border-[#D4AF37] hover:border-[#FBBF24] rounded-sm font-mono text-[11px] font-bold uppercase tracking-wider shadow-[0_4px_18px_rgba(212,175,55,0.25)] hover:shadow-[0_4px_24px_rgba(212,175,55,0.45)] transition-all cursor-pointer active:scale-95 group"
                 title={`Comprar 1.000 pines adicionales (${purchasedAddonPacks}/3 compras realizadas)`}
               >
@@ -1267,8 +1162,24 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
             )
           )}
         </div>
+        )}
+
+        {/* Botón Ojo (Ocultar / Mostrar botones del mapa) */}
+        <button
+          type="button"
+          onClick={() => setHideMapControls((prev) => !prev)}
+          className="absolute top-4 right-4 z-30 p-2.5 bg-[#000000]/90 hover:bg-[#1a1a1a] text-white border border-[#444444] hover:border-[#00FF85] rounded-sm shadow-xl transition-all cursor-pointer"
+          title={hideMapControls ? 'Mostrar botones del mapa' : 'Ocultar botones (solo ver mapa)'}
+        >
+          {hideMapControls ? (
+            <EyeOff className="w-4 h-4 text-[#00FF85]" />
+          ) : (
+            <Eye className="w-4 h-4 text-white" />
+          )}
+        </button>
 
         {/* 3. BOTTOM-LEFT AREA: ACTION BUTTONS ACCORDING TO ROLE */}
+        {!hideMapControls && (
         <div id="contenedor-inferior-izq" className="absolute bottom-6 left-6 z-20 flex items-center gap-3">
           {/* Button: "Encuestados" (Visible ONLY for Admin Campaña; COMPLETAMENTE OCULTO for Free and Encuestador) */}
           {currentRole === 'admin' && (
@@ -1309,7 +1220,7 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
               className="flex items-center gap-2 px-4 py-2.5 bg-[#000000] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#FFFFFF] rounded-sm font-mono text-xs uppercase tracking-wider font-bold transition-all shadow-xl cursor-pointer active:scale-95"
               title={
                 currentRole === 'free'
-                  ? 'Ver personas encuestadas (Hasta 100 en Plan Básico)'
+                  ? 'Ver personas encuestadas y ubicaciones del Plan Básico'
                   : 'Abrir panel de tasa de cobertura censal y analítica'
               }
             >
@@ -1317,25 +1228,27 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
               <span>{currentRole === 'free' ? 'Encuestados' : 'Estadística'}</span>
               {currentRole === 'free' && (
                 <span className="text-[10px] px-1.5 py-0.2 bg-[#222222] text-[#FFFFFF] rounded-xs font-mono ml-0.5">
-                  {Math.min(pins.length, 100)}/100
+                  {uniquePinLocationsCount}/{maxPinsAllowed} pines
                 </span>
               )}
             </button>
           )}
         </div>
+        )}
 
         {/* 4. ESQUINA INFERIOR DERECHA: BOTÓN "+ NUEVA ENCUESTA" (Junto a controles de zoom) */}
+        {!hideMapControls && (
         <div id="contenedor-inferior-der" className="absolute bottom-4 right-14 sm:right-16 z-20 flex items-center">
           <button
             id="btn-nueva-encuesta"
             onClick={() => setIsCaptureOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2 bg-[#FFFFFF] hover:bg-[#e5e5e5] text-[#000000] border border-[#d4d4d4] rounded-sm font-mono text-xs uppercase tracking-wider font-bold transition-all shadow-[0_4px_20px_rgba(0,0,0,0.6)] cursor-pointer active:scale-95 group select-none"
-            title="Registrar nueva encuesta en la nube seleccionando plantilla territorial"
+            className="flex items-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2 bg-[#FFFFFF] hover:bg-[#e5e5e5] text-[#000000] border border-[#d4d4d4] rounded-sm min-h-11 text-sm font-bold transition-colors shadow-[0_4px_20px_rgba(0,0,0,0.6)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 cursor-pointer active:scale-95 group select-none"
           >
             <Plus className="w-4 h-4 text-[#000000] group-hover:rotate-90 transition-transform stroke-[2.5]" />
-            <span>NUEVA ENCUESTA</span>
+            <span>Nueva encuesta</span>
           </button>
         </div>
+        )}
 
         {/* Contenedor publicitario flotante (#ad-banner) exclusivo para Plan Básico (Free) */}
         {currentRole === 'free' && (
@@ -1383,6 +1296,7 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
       {/* 5. MODALS & POP-UPS */}
       {isCaptureOpen && (
         <VotalityCaptureModal
+          sessionToken={currentUser?.token}
           fields={formFields}
           templates={templates}
           activeTemplateId={activeTemplate?.id}
@@ -1405,6 +1319,7 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
           onSelectActiveTemplate={handleSelectActiveTemplateInCloud}
           onClose={() => setIsFormEditorOpen(false)}
           userRole={currentRole}
+          surveys={pins}
         />
       )}
 
@@ -1454,82 +1369,36 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
 
       {isUpgradeOpen && (
         <VotalityUpgradeModal
-          currentUser={currentUser}
           onClose={() => setIsUpgradeOpen(false)}
+          onSelectTier={(tier) => navigate(`/pago?plan=${tier}`)}
         />
       )}
 
       {/* Modal Universal Simplificado: Enlace en Espera y Lista Activa */}
       <VotalityInvitationsModal
         isOpen={isInvitationsOpen}
+        sessionToken={currentUser?.token}
         onClose={() => setIsInvitationsOpen(false)}
         adminTier={adminTier}
         activeInterviewersCount={interviewers.filter((i) => i.isActive).length}
         maxInterviewers={currentPlan.maxInterviewers}
         onNavigateToJoin={onNavigateToJoin}
-        onSyncInterviewers={(activos) => {
-          if (activos && activos.length > 0) {
-            setInterviewers(
-              activos.map((a) => ({
-                id: a.id,
-                name: a.nombre_completo,
-                email: a.email || `${a.nombre_completo.toLowerCase().replace(/\s+/g, '.')}@votality.com`,
-                phone: a.telefono || '+57 300 000 0000',
-                registeredAt: new Date().toISOString(),
-                sessionToken: `tok_${a.id}`,
-                totalSurveys: a.totalSurveys || 0,
-                isActive: true,
-              }))
-            );
-          }
-        }}
+        onSyncInterviewers={syncInterviewers}
       />
 
       {/* Pantalla Intermedia Obligatoria: Definir Proyecto de Investigación (Solo admin/creadores, los encuestadores heredan el proyecto) */}
       <VotalityProjectSetupModal
         isOpen={!projectName && currentRole !== 'encuestador'}
-        userEmail={currentUser?.email}
-        userId={currentUser?.id}
-        onProjectSaved={(name) => {
-          setProjectName(name);
-          try {
-            localStorage.setItem(`votality_project_${currentUser?.email || 'default'}`, name);
-            localStorage.setItem('votality_last_project_name', name);
-          } catch (e) {
-            console.error(e);
-          }
-          if (onUpdateProjectName) {
-            onUpdateProjectName(name);
-          }
-        }}
+        userToken={currentUser?.token}
+        onProjectSaved={(name) => onUpdateProjectName?.(name)}
       />
 
       {/* Modal / Card Carrusel de Tutoriales en Video Oficiales */}
       <VotalityTutorialModal
         isOpen={isTutorialOpen}
-        onClose={handleCloseTutorial}
-        isFirstTime={isFirstTimeTutorial}
+        onClose={() => setIsTutorialOpen(false)}
       />
 
-      {/* Modal de Pago para Paquete Adicional de 1.000 Pines ($350.000 COP, máx 3 compras) */}
-      <VotalityAddonPaymentModal
-        isOpen={isAddonPaymentOpen}
-        onClose={() => setIsAddonPaymentOpen(false)}
-        onConfirmPayment={handleCompleteAddonPurchase}
-        currentMaxPins={maxPinsAllowed}
-        purchasedCount={purchasedAddonPacks}
-        userEmail={currentUser?.email}
-        userName={currentUser?.name}
-      />
-
-      {/* Modal de Pago Directo para Plan Premium ($120.000 COP / mes) */}
-      <VotalityPremiumPaymentModal
-        isOpen={isPremiumPaymentOpen}
-        onClose={() => setIsPremiumPaymentOpen(false)}
-        onConfirmPayment={handleConfirmPremiumPayment}
-        userEmail={currentUser?.email}
-        userName={currentUser?.name}
-      />
     </div>
     </ScreenProtectionGuard>
   );

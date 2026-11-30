@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, LogOut, LayoutDashboard } from 'lucide-react';
+import { LogOut, LayoutDashboard, User } from 'lucide-react';
 import { UserSession } from '../auth/AuthPage';
 
 interface LandingNavbarProps {
@@ -18,15 +18,19 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
   return (
     <header className="sticky top-0 z-50 bg-[#0a0a0a]/95 backdrop-blur-md border-b border-[#2e2e2e] transition-colors">
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-        
+
         {/* Brand Wordmark (Strictly Black & White) */}
-        <div 
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} 
+        <div
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           className="flex items-center gap-3 cursor-pointer group"
         >
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 bg-white rounded-[1px] rotate-45 inline-block shrink-0 shadow-[0_0_8px_rgba(255,255,255,0.7)]" />
-            <span className="text-xl font-bold tracking-[-0.03em] text-white font-sans uppercase">
+            <img
+              src="/assets/images/isotipo.png"
+              alt=""
+              className="h-7 w-auto shrink-0 object-contain mix-blend-screen"
+            />
+            <span className="text-xl font-bold tracking-[-0.03em] text-white font-sans">
               Votality
             </span>
           </div>
@@ -35,8 +39,20 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
           </span>
         </div>
 
-        {/* Right Navigation Actions (Solo visible si ya hay una sesión activa) */}
+        {/* Right Navigation Actions */}
         <div className="flex items-center gap-2 sm:gap-3">
+          {!currentUser && (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[3.6px] bg-[#141414] hover:bg-white text-white hover:text-black border border-[#333333] hover:border-white font-mono text-xs font-bold tracking-wider uppercase transition-all cursor-pointer"
+              title="Iniciar sesión o registrarse"
+            >
+              <User className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Iniciar Sesión</span>
+            </button>
+          )}
+
           {currentUser && (
             /* Logged-In User Actions */
             <div className="flex items-center gap-2 sm:gap-3">

@@ -58,12 +58,16 @@ export const ScreenProtectionGuard: React.FC<ScreenProtectionGuardProps> = ({
       const code = (e.code || '').toLowerCase();
       const ctrlOrMeta = e.ctrlKey || e.metaKey;
 
-      // PrintScreen / ImprPant
-      if (key === 'printscreen' || code === 'printscreen' || e.keyCode === 44) {
+      // PrintScreen / ImprPant o Win+Shift+S / Cmd+Shift+3/4/5 (activación síncrona instantánea 0ms)
+      const isMacShot = e.metaKey && e.shiftKey && ['3', '4', '5'].includes(key);
+      const isWinSnip = (e.metaKey || e.ctrlKey) && e.shiftKey && key === 's';
+      if (key === 'printscreen' || code === 'printscreen' || e.keyCode === 44 || isMacShot || isWinSnip) {
         e.preventDefault();
         e.stopPropagation();
+        const shieldEl = document.getElementById('votality-anti-capture-shield');
+        if (shieldEl) shieldEl.style.display = 'flex';
         clearClipboardSafely();
-        setShieldReason('Intento de captura de pantalla (PrintScreen) bloqueado');
+        setShieldReason('Intento de captura de pantalla bloqueado');
         setIsShieldActive(true);
         triggerNotice('Captura de pantalla bloqueada. Portapapeles limpiado.');
         return;
@@ -187,17 +191,16 @@ export const ScreenProtectionGuard: React.FC<ScreenProtectionGuardProps> = ({
         </div>
       )}
 
-      {/* Cortina negra opaca automática al perder foco o detectar captura (bg-black z-50+) */}
-      {isShieldActive && (
-        <div
-          id="votality-anti-capture-shield"
-          onClick={() => setIsShieldActive(false)}
-          className="fixed inset-0 bg-black z-50 flex flex-col items-center justify-center p-6 text-center cursor-pointer select-none"
-          style={{ zIndex: 99999 }}
-          role="alertdialog"
-          aria-modal="true"
-          aria-label="Contenido Protegido Votality"
-        >
+      {/* Cortina negra opaca automática al perder foco o detectar captura (siempre montada para activación instantánea 0ms) */}
+      <div
+        id="votality-anti-capture-shield"
+        onClick={() => setIsShieldActive(false)}
+        className="fixed inset-0 bg-black z-50 flex-col items-center justify-center p-6 text-center cursor-pointer select-none"
+        style={{ zIndex: 99999, display: isShieldActive ? 'flex' : 'none' }}
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="Contenido Protegido Votality"
+      >
           <div className="max-w-md w-full border border-white/25 bg-[#080808] rounded-sm p-8 space-y-5 shadow-[0_0_80px_rgba(0,0,0,1)]">
             <div className="w-14 h-14 mx-auto rounded-full bg-[#121212] border border-white/30 flex items-center justify-center">
               <EyeOff className="w-7 h-7 text-white" />
@@ -231,7 +234,6 @@ export const ScreenProtectionGuard: React.FC<ScreenProtectionGuardProps> = ({
             </button>
           </div>
         </div>
-      )}
     </div>
   );
 };

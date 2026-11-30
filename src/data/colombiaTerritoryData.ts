@@ -8,7 +8,8 @@ import {
   parseColombianAddress,
   calculateMetricCoordinates,
   resolveUrbanIntersection,
-} from '../utils/addressParser';
+} from '../utils/addressParser.ts';
+import { COLOMBIA_MUNICIPIOS as DIVIPOLA_MUNICIPIOS } from './colombiaMunicipiosData.ts';
 
 export interface GeoSearchResult {
   tipo: 'departamento' | 'municipio' | 'localidad' | 'comuna' | 'barrio' | 'direccion';
@@ -358,7 +359,7 @@ export const COLOMBIA_DEPARTAMENTOS: GeoSearchResult[] = [
   },
 ];
 
-export const COLOMBIA_MUNICIPIOS: GeoSearchResult[] = [
+const MUNICIPIOS_CON_REFERENCIA_LOCAL: GeoSearchResult[] = [
   // Bogotá D.C.
   {
     tipo: 'municipio',
@@ -1504,6 +1505,11 @@ export const COLOMBIA_MUNICIPIOS: GeoSearchResult[] = [
     display_name: 'Puerto Carreño, Vichada, Colombia',
   },
 ];
+
+const localMunicipios = new Map(MUNICIPIOS_CON_REFERENCIA_LOCAL.map((municipio) => [municipio.dane_code, municipio]));
+export const COLOMBIA_MUNICIPIOS = DIVIPOLA_MUNICIPIOS.map((municipio) =>
+  localMunicipios.get(municipio.dane_code) || municipio
+);
 
 export const COLOMBIA_DIRECCIONES_REFERENCIA: GeoSearchResult[] = [
   {
@@ -3720,109 +3726,60 @@ export const DICCIONARIO_BARRIOS_COLOMBIA: Record<string, string[]> = {
  * Devuelve la lista de barrios y sectores oficiales disponibles según el municipio y departamento.
  * Estricto por municipio sin contaminar con barrios de otras ciudades.
  */
+export function normalizeMunicipalName(name: string): string {
+  return normalizeText(name)
+    .replace(/^bogota (?:d c|dc|distrito capital)$/, 'bogota')
+    .replace(/^santiago de cali$/, 'cali')
+    .replace(/^(?:departamento|municipio|distrito) de /, '');
+}
+
+export function findColombianMunicipality(municipio: string, departamento: string): GeoSearchResult | undefined {
+  const town = normalizeMunicipalName(municipio);
+  const region = normalizeMunicipalName(departamento);
+  if (!town || !region) return undefined;
+  return COLOMBIA_MUNICIPIOS.find((item) =>
+    normalizeMunicipalName(item.nombre || '') === town && normalizeMunicipalName(item.departamento || '') === region
+  );
+}
+
+export function normalizeNeighborhood(name: string): string {
+  return normalizeText(name).replace(/^(?:barrio|sector|localidad|comuna)( |$)/, '');
+}
+
 export function getBarriosPorMunicipio(municipio: string, departamento?: string): string[] {
-  const normMuni = (municipio || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
-
-  const normDept = (departamento || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
-
-  // 1. Coincidencia directa en diccionario de municipios
-  if (normMuni && DICCIONARIO_BARRIOS_COLOMBIA[normMuni]) {
-    return DICCIONARIO_BARRIOS_COLOMBIA[normMuni];
-  }
-
-  // 2. Búsqueda por subcadena de municipio
-  for (const [key, barrios] of Object.entries(DICCIONARIO_BARRIOS_COLOMBIA)) {
-    if (normMuni && (normMuni.includes(key) || key.includes(normMuni))) {
-      return barrios;
-    }
-  }
-
-  // 3. Si es Bogotá por departamento
-  if (normDept.includes('bogot')) {
-    return DICCIONARIO_BARRIOS_COLOMBIA['bogota'];
-  }
-
-  // 4. Filtrar por los barrios registrados en la base territorial local para este municipio específico
-  const cleanMuni = (municipio || '').toLowerCase().trim();
-  const matches = COLOMBIA_BARRIOS.filter(
-    (b) =>
-      b.nombre &&
-      b.municipio &&
-      (b.municipio.toLowerCase() === cleanMuni ||
-        cleanMuni.includes(b.municipio.toLowerCase()))
-  ).map((b) => (b.nombre || '').replace(/^Barrio\s+/i, ''));
-
-  if (matches.length > 0) {
-    return Array.from(new Set(matches));
-  }
-
-  // 5. Fallback representativo para cualquier municipio colombiano
-  return [
-    'Centro',
-    'El Progreso',
-    'San José',
-    'El Carmen',
-    'La Esperanza',
-    'San Martín',
-    'La Unión',
-    'Villa Hermosa',
-    'El Bosque',
-    'Las Ferias',
-    'Obrero',
-    'Prado',
-    'San Isidro',
-    'Las Mercedes',
-    'Santa Bárbara',
-  ];
+  const territory = findColombianMunicipality(municipio, departamento || '');
+  if (!territory) return [];
+  const town = normalizeMunicipalName(territory.nombre || '');
+  const region = normalizeMunicipalName(territory.departamento || '');
+  const records = COLOMBIA_BARRIOS.filter((item) =>
+    normalizeMunicipalName(item.municipio || '') === town && normalizeMunicipalName(item.departamento || '') === region
+  );
+  const hasHomonym = COLOMBIA_MUNICIPIOS.some((item) =>
+    item.dane_code !== territory.dane_code && normalizeMunicipalName(item.nombre || '') === town
+  );
+  const knownNames = hasHomonym ? [] : DICCIONARIO_BARRIOS_COLOMBIA[town.replace(/[^a-z0-9]/g, '')] || [];
+  const names = [...records.map((item) => item.nombre!), ...knownNames];
+  return Array.from(new Map(names.map((name) => [normalizeNeighborhood(name), name])).values())
+    .sort((a, b) => a.localeCompare(b, 'es-CO'));
 }
 
 /**
- * Obtiene las coordenadas centroides de un barrio para un municipio de manera local e instantánea (<1ms).
- * Si el barrio no tiene centroide precalculado, calcula una posición derivada precisa dentro del municipio.
+ * Devuelve el centroide de un barrio o localidad del catálogo para el territorio indicado.
  */
 export function getBarrioCoordinates(barrio: string, municipio: string, departamento?: string): { lat: number; lng: number } | null {
-  if (!barrio || !barrio.trim()) return null;
-  const cleanB = barrio.toLowerCase().replace(/^barrio\s+/i, '').trim();
-  const cleanM = (municipio || '').toLowerCase().trim();
+  const barrioNombre = normalizeNeighborhood(barrio);
+  const municipioNombre = normalizeMunicipalName(municipio);
+  const departamentoNombre = normalizeMunicipalName(departamento || '');
+  if (!barrioNombre || !municipioNombre) return null;
 
-  // 1. Buscar en COLOMBIA_BARRIOS coincidencia exacta o parcial
-  const found = COLOMBIA_BARRIOS.find((b) => {
-    const bName = (b.nombre || '').toLowerCase().replace(/^barrio\s+/i, '').trim();
-    const matchName = bName === cleanB || bName.includes(cleanB) || cleanB.includes(bName);
-    if (!matchName) return false;
-    if (cleanM && b.municipio) {
-      const bMuni = b.municipio.toLowerCase();
-      return bMuni === cleanM || bMuni.includes(cleanM) || cleanM.includes(bMuni);
-    }
-    return true;
-  });
+  const matchesTerritory = (place: GeoSearchResult) =>
+    normalizeNeighborhood(place.nombre || '') === barrioNombre &&
+    normalizeMunicipalName(place.municipio || '') === municipioNombre &&
+    (!departamentoNombre || normalizeMunicipalName(place.departamento || '') === departamentoNombre);
 
-  if (found) {
-    return { lat: found.lat, lng: found.lon };
-  }
-
-  // 2. Si no está en COLOMBIA_BARRIOS, retornar centroide real del municipio
-  const muniObj = COLOMBIA_MUNICIPIOS.find((m) => {
-    const mName = (m.nombre || '').toLowerCase().trim();
-    return mName === cleanM || mName.includes(cleanM) || cleanM.includes(mName);
-  });
-
-  if (muniObj) {
-    return {
-      lat: Number(muniObj.lat.toFixed(6)),
-      lng: Number(muniObj.lon.toFixed(6)),
-    };
-  }
-
-  return null;
+  const found = COLOMBIA_BARRIOS.find(matchesTerritory) ||
+    COLOMBIA_LOCALIDADES_BOGOTA.find(matchesTerritory);
+  return found ? { lat: found.lat, lng: found.lon } : null;
 }
 
 export interface GeoSuggestItem {

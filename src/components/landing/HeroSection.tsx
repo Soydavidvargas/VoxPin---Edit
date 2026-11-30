@@ -59,21 +59,21 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 {/* Massive Editorial Headline: 58-72px */}
                 <h1 className="text-5xl sm:text-6xl lg:text-[72px] font-normal text-white tracking-[-0.03em] leading-[0.90] font-sans">
                   Encuestas <br />
-                  <span className="text-[#a3a3a3]">geolocalizadas</span>
+                  <span className="text-[#a3a3a3]">en el mapa</span>
                 </h1>
 
                 {/* Body text */}
                 <p className="text-base sm:text-[18px] text-[#d4d4d4] max-w-xl font-normal leading-[1.62] tracking-[-0.03em]">
-                  Una plataforma SaaS para mapear opiniones, intención de voto y datos de mercado: <strong className="text-white font-medium">cada persona encuestada es un pin en el mapa</strong>, y cada pin alimenta estadísticas en tiempo real.
+                  Registra encuestas, ubícalas en el mapa y consulta los resultados de tu equipo.
                 </p>
 
-                {/* Action Buttons: Mirar planes y Soy encuestador */}
+                {/* Action Buttons: Ver planes y Soy encuestador */}
                 <div className="flex flex-wrap items-center gap-4 pt-2">
                   <button
                     onClick={onExploreClick}
                     className="px-6 py-3.5 rounded-[3.6px] bg-white hover:bg-[#e0e0e0] text-black font-mono text-[13px] font-bold tracking-wider uppercase transition-colors flex items-center gap-2 cursor-pointer shadow-sm active:scale-95"
                   >
-                    <span>Mirar planes</span>
+                    <span>Ver planes</span>
                     <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                   </button>
 
@@ -86,24 +86,6 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   </button>
                 </div>
 
-                {/* Target Audience Rails (Page 1) — Monochromatic tags */}
-                <div className="pt-4 border-t border-[#2e2e2e] flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-mono text-[#8a8a8a] uppercase tracking-wider text-[11px] mr-1">
-                    SECTORES:
-                  </span>
-                  <span className="px-2 py-0.5 rounded-[3.6px] border border-[#2e2e2e] font-mono text-[11px] text-[#d4d4d4]">
-                    Campañas políticas
-                  </span>
-                  <span className="px-2 py-0.5 rounded-[3.6px] border border-[#2e2e2e] font-mono text-[11px] text-[#d4d4d4]">
-                    Estudios de mercado
-                  </span>
-                  <span className="px-2 py-0.5 rounded-[3.6px] border border-[#2e2e2e] font-mono text-[11px] text-[#d4d4d4]">
-                    Empresas
-                  </span>
-                  <span className="px-2 py-0.5 rounded-[3.6px] border border-[#2e2e2e] font-mono text-[11px] text-[#d4d4d4]">
-                    Instituciones
-                  </span>
-                </div>
               </>
             )}
 

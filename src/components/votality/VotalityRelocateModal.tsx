@@ -16,17 +16,18 @@ import { SurveyRecord } from '../../types/votality';
 import {
   COLOMBIA_DEPARTAMENTOS,
   COLOMBIA_MUNICIPIOS,
-  getBarriosPorMunicipio,
-  getBarrioCoordinates,
+  normalizeMunicipalName,
   fetchReverseGeocode,
   reverseGeocodeLocal,
 } from '../../data/colombiaTerritoryData';
 import { geocodeCascade } from '../../services/geocodingService';
 import { StructuredAddressInput } from '../../services/geocodingTypes';
 import { obtenerUbicacionExacta } from '../../utils/geolocation';
+import { useBarriosCatalog } from '../../utils/useBarriosCatalog';
 
 interface VotalityRelocateModalProps {
   pin: SurveyRecord;
+  sessionToken?: string;
   onClose: () => void;
   onConfirmRelocation: (params: {
     newLat: number;
@@ -37,7 +38,7 @@ interface VotalityRelocateModalProps {
     newDepartamento?: string;
     scope: 'solo_registro' | 'todo_el_predio';
     reason: string;
-  }) => void;
+  }) => Promise<void>;
 }
 
 const createDraggablePinIcon = () => {
@@ -60,6 +61,7 @@ const createDraggablePinIcon = () => {
 
 export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
   pin,
+  sessionToken,
   onClose,
   onConfirmRelocation,
 }) => {
@@ -72,6 +74,10 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
   const [departamento, setDepartamento] = useState<string>(pin.departamento || 'Huila');
   const [municipio, setMunicipio] = useState<string>(pin.municipio || 'Neiva');
   const [barrio, setBarrio] = useState<string>(pin.barrio || '');
+  const { names: barrios } = useBarriosCatalog(municipio, departamento);
+  const municipios = useMemo(() => COLOMBIA_MUNICIPIOS.filter((item) =>
+    normalizeMunicipalName(item.departamento || '') === normalizeMunicipalName(departamento)
+  ), [departamento]);
 
   // Opciones de corrección
   const [scope, setScope] = useState<'solo_registro' | 'todo_el_predio'>('solo_registro');
@@ -79,7 +85,37 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
   const [mapType, setMapType] = useState<'streets' | 'satellite'>('streets');
   const [isGeocoding, setIsGeocoding] = useState<boolean>(false);
   const [isGpsLocating, setIsGpsLocating] = useState<boolean>(false);
+  const [requiresLocation, setRequiresLocation] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const lookupRevision = useRef(0);
+  const savingRef = useRef(false);
+  const manuallyPlacedRef = useRef(false);
+
+  const markLocationChanged = () => {
+    lookupRevision.current++;
+    setIsGeocoding(false);
+    setIsGpsLocating(false);
+    setRequiresLocation(!manuallyPlacedRef.current);
+    setStatusMessage(null);
+  };
+
+  const applyReverseLocation = async (lat: number, lng: number, revision: number) => {
+    setStatusMessage('Buscando la dirección del punto seleccionado…');
+    try {
+      const result = await fetchReverseGeocode(lat, lng);
+      if (revision !== lookupRevision.current) return;
+      if (result?.direccion) setAddressInput(result.direccion);
+      if (result?.barrio) setBarrio(result.barrio);
+      if (result?.municipio) setMunicipio(result.municipio);
+      if (result?.departamento) setDepartamento(result.departamento);
+      setStatusMessage(result?.direccion ? 'Dirección actualizada.' : 'Pin ubicado. Puedes completar la dirección.');
+    } catch {
+      if (revision === lookupRevision.current) {
+        setStatusMessage('Pin ubicado. Puedes completar la dirección.');
+      }
+    }
+  };
 
   // Referencias para el Minimapa Leaflet
   const miniMapContainerRef = useRef<HTMLDivElement>(null);
@@ -126,57 +162,32 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
         offset: [0, -42],
       });
 
-      // Evento al soltar el pin arrastrado
-      marker.on('dragend', async () => {
-        const pos = marker.getLatLng();
+      const selectMapPosition = async (pos: L.LatLng) => {
+        if (savingRef.current) return;
+        const revision = ++lookupRevision.current;
+        manuallyPlacedRef.current = true;
         const newLat = Number(pos.lat.toFixed(6));
         const newLng = Number(pos.lng.toFixed(6));
-        setCurrentLat(newLat);
-        setCurrentLng(newLng);
-        setStatusMessage('Pin reubicado en el minimapa. Obteniendo dirección...');
-
-        try {
-          const rev = await fetchReverseGeocode(newLat, newLng);
-          if (rev) {
-            if (rev.direccion) setAddressInput(rev.direccion);
-            if (rev.barrio) setBarrio(rev.barrio);
-            if (rev.municipio) setMunicipio(rev.municipio);
-            if (rev.departamento) setDepartamento(rev.departamento);
-            setStatusMessage('✓ Dirección actualizada según la nueva ubicación');
-          }
-        } catch {
-          setStatusMessage('✓ Ubicación fijada en el mapa');
-        }
-      });
-
-      // Evento al hacer clic en cualquier parte del minimapa
-      map.on('click', async (e: L.LeafletMouseEvent) => {
-        const newLat = Number(e.latlng.lat.toFixed(6));
-        const newLng = Number(e.latlng.lng.toFixed(6));
         marker.setLatLng([newLat, newLng]);
         setCurrentLat(newLat);
         setCurrentLng(newLng);
-        setStatusMessage('Pin movido al punto seleccionado. Obteniendo dirección...');
-
-        try {
-          const rev = await fetchReverseGeocode(newLat, newLng);
-          if (rev) {
-            if (rev.direccion) setAddressInput(rev.direccion);
-            if (rev.barrio) setBarrio(rev.barrio);
-            if (rev.municipio) setMunicipio(rev.municipio);
-            if (rev.departamento) setDepartamento(rev.departamento);
-            setStatusMessage('✓ Dirección actualizada según la nueva ubicación');
-          }
-        } catch {
-          setStatusMessage('✓ Ubicación fijada en el mapa');
+        setIsGpsLocating(false);
+        setIsGeocoding(true);
+        setRequiresLocation(false);
+        await applyReverseLocation(newLat, newLng, revision);
+        if (revision === lookupRevision.current) {
+          setIsGeocoding(false);
         }
-      });
+      };
+      marker.on('dragend', () => void selectMapPosition(marker.getLatLng()));
+      map.on('click', (event) => void selectMapPosition(event.latlng));
 
       miniMapMarkerRef.current = marker;
       miniMapInstanceRef.current = map;
     }
 
     return () => {
+      lookupRevision.current++;
       if (miniMapInstanceRef.current) {
         miniMapInstanceRef.current.remove();
         miniMapInstanceRef.current = null;
@@ -199,7 +210,10 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
 
   // Re-geocodificar automáticamente cuando el usuario cambia la dirección de texto
   const handleGeocodeAddress = async () => {
-    if (!addressInput.trim()) return;
+    if ((!addressInput.trim() && !barrio.trim()) || savingRef.current) return;
+    const revision = ++lookupRevision.current;
+    manuallyPlacedRef.current = false;
+    setIsGpsLocating(false);
     setIsGeocoding(true);
     setStatusMessage('Buscando nueva dirección...');
 
@@ -210,15 +224,16 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
         tipoVia: 'Calle',
         numeroVia: addressInput.trim(),
         barrio: barrio.trim(),
-        direccionTexto: `${addressInput.trim()}, ${barrio ? `Barrio ${barrio}, ` : ''}${municipio}, ${departamento}`,
+        direccionTexto: addressInput.trim(),
       };
 
-      const res = await geocodeCascade(structured);
-      if (res && res.selected) {
+      const res = await geocodeCascade(structured, null, { token: sessionToken });
+      if (revision === lookupRevision.current && res.selected) {
         const nextLat = Number(res.selected.lat.toFixed(6));
         const nextLng = Number(res.selected.lng.toFixed(6));
         setCurrentLat(nextLat);
         setCurrentLng(nextLng);
+        setRequiresLocation(res.selected.precision === 'SOLO_MUNICIPIO' || res.hasTieConflict);
 
         if (miniMapMarkerRef.current) {
           miniMapMarkerRef.current.setLatLng([nextLat, nextLng]);
@@ -226,27 +241,33 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
         if (miniMapInstanceRef.current) {
           miniMapInstanceRef.current.flyTo([nextLat, nextLng], 18, { duration: 0.8 });
         }
-        setStatusMessage('✓ Dirección localizada con éxito en el minimapa');
+        setStatusMessage(res.explanation);
       }
     } catch (e: any) {
-      console.warn('Error localizando dirección:', e);
-      setStatusMessage('No se pudo geocodificar la dirección exacta. Puedes mover el pin directamente en el minimapa.');
+      if (revision === lookupRevision.current) {
+        setStatusMessage('No se pudo ubicar la dirección. Puedes mover el pin en el minimapa.');
+      }
     } finally {
-      setIsGeocoding(false);
+      if (revision === lookupRevision.current) setIsGeocoding(false);
     }
   };
 
   // Usar ubicación GPS satelital actual
   const handleUseGps = () => {
+    if (savingRef.current) return;
+    const revision = ++lookupRevision.current;
+    setIsGeocoding(false);
     setIsGpsLocating(true);
     setStatusMessage('Obteniendo señal GPS satelital...');
     obtenerUbicacionExacta(
       async (lat: number, lng: number) => {
-        setIsGpsLocating(false);
+        if (revision !== lookupRevision.current) return;
+        manuallyPlacedRef.current = true;
         const finalLat = Number(lat.toFixed(6));
         const finalLng = Number(lng.toFixed(6));
         setCurrentLat(finalLat);
         setCurrentLng(finalLng);
+        setRequiresLocation(false);
 
         if (miniMapMarkerRef.current) {
           miniMapMarkerRef.current.setLatLng([finalLat, finalLng]);
@@ -255,19 +276,11 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
           miniMapInstanceRef.current.flyTo([finalLat, finalLng], 19, { duration: 0.8 });
         }
 
-        try {
-          const rev = await fetchReverseGeocode(finalLat, finalLng);
-          if (rev) {
-            if (rev.direccion) setAddressInput(rev.direccion);
-            if (rev.barrio) setBarrio(rev.barrio);
-            if (rev.municipio) setMunicipio(rev.municipio);
-            if (rev.departamento) setDepartamento(rev.departamento);
-          }
-        } catch {}
-
-        setStatusMessage('✓ Ubicación GPS satelital fijada en el minimapa');
+        await applyReverseLocation(finalLat, finalLng, revision);
+        if (revision === lookupRevision.current) setIsGpsLocating(false);
       },
       (err) => {
+        if (revision !== lookupRevision.current) return;
         setIsGpsLocating(false);
         setStatusMessage(`Error GPS: ${err.message}. Puedes mover el pin directamente en el minimapa.`);
       }
@@ -275,25 +288,42 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
   };
 
   // Manejar confirmación de reubicación
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current || isGeocoding || isGpsLocating) return;
+    if (requiresLocation) {
+      setStatusMessage('Busca la nueva dirección o ajusta el pin en el mapa antes de confirmar.');
+      return;
+    }
 
     // Validar bounds de Colombia
-    if (currentLat < -4.3 || currentLat > 13.5 || currentLng < -81.8 || currentLng > -66.8) {
+    if (!(currentLat >= -4.3 && currentLat <= 13.5 && currentLng >= -81.8 && currentLng <= -66.8)) {
       setStatusMessage('Error: La ubicación debe encontrarse dentro del territorio de Colombia.');
       return;
     }
 
-    onConfirmRelocation({
-      newLat: currentLat,
-      newLng: currentLng,
-      newAddress: addressInput.trim() || pin.address,
-      newBarrio: barrio.trim() || pin.barrio,
-      newMunicipio: municipio.trim() || pin.municipio,
-      newDepartamento: departamento.trim() || pin.departamento,
-      scope,
-      reason: reason.trim() || 'Corrección de precisión en puerta',
-    });
+    savingRef.current = true;
+    setIsSaving(true);
+    setStatusMessage(null);
+    miniMapMarkerRef.current?.dragging?.disable();
+    try {
+      await onConfirmRelocation({
+        newLat: currentLat,
+        newLng: currentLng,
+        newAddress: addressInput.trim() || pin.address,
+        newBarrio: barrio.trim() || pin.barrio,
+        newMunicipio: municipio.trim() || pin.municipio,
+        newDepartamento: departamento.trim() || pin.departamento,
+        scope,
+        reason: reason.trim() || 'Corrección de precisión en puerta',
+      });
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : 'No se pudo reubicar la encuesta.');
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
+      miniMapMarkerRef.current?.dragging?.enable();
+    }
   };
 
   return (
@@ -318,6 +348,7 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            disabled={isSaving}
             className="p-1.5 text-[#888888] hover:text-[#FFFFFF] hover:bg-[#1a1a1a] rounded-sm transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -341,7 +372,11 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
                 <input
                   type="text"
                   value={addressInput}
-                  onChange={(e) => setAddressInput(e.target.value)}
+                  disabled={isSaving}
+                  onChange={(e) => {
+                    markLocationChanged();
+                    setAddressInput(e.target.value);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
@@ -354,7 +389,7 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
                 <button
                   type="button"
                   onClick={handleGeocodeAddress}
-                  disabled={isGeocoding}
+                  disabled={isGeocoding || isSaving}
                   className="px-3 py-2 bg-[#222222] hover:bg-amber-500 hover:text-black text-white font-mono text-[11px] font-bold rounded-sm transition-colors flex items-center gap-1 cursor-pointer"
                   title="Localizar dirección en el minimapa"
                 >
@@ -372,7 +407,16 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
                 </label>
                 <select
                   value={departamento}
-                  onChange={(e) => setDepartamento(e.target.value)}
+                  disabled={isSaving}
+                  onChange={(e) => {
+                    markLocationChanged();
+                    const region = e.target.value;
+                    setDepartamento(region);
+                    setMunicipio(COLOMBIA_MUNICIPIOS.find((item) =>
+                      normalizeMunicipalName(item.departamento || '') === normalizeMunicipalName(region)
+                    )?.nombre || '');
+                    setBarrio('');
+                  }}
                   className="w-full bg-[#111111] text-white p-2 border border-[#262626] rounded-sm text-xs focus:outline-none focus:border-amber-400"
                 >
                   {COLOMBIA_DEPARTAMENTOS.map((d) => (
@@ -387,13 +431,18 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
                 <label className="block font-mono text-[10px] uppercase text-[#aaaaaa]">
                   Municipio
                 </label>
-                <input
-                  type="text"
+                <select
                   value={municipio}
-                  onChange={(e) => setMunicipio(e.target.value)}
-                  placeholder="Municipio"
+                  disabled={isSaving}
+                  onChange={(e) => {
+                    markLocationChanged();
+                    setMunicipio(e.target.value);
+                    setBarrio('');
+                  }}
                   className="w-full bg-[#111111] text-white p-2 border border-[#262626] rounded-sm text-xs focus:outline-none focus:border-amber-400"
-                />
+                >
+                  {municipios.map((item) => <option key={item.dane_code} value={item.nombre}>{item.nombre}</option>)}
+                </select>
               </div>
             </div>
 
@@ -404,18 +453,26 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
               </label>
               <input
                 type="text"
+                list="barrios-reubicacion"
                 value={barrio}
-                onChange={(e) => setBarrio(e.target.value)}
+                disabled={isSaving}
+                onChange={(e) => {
+                  markLocationChanged();
+                  setBarrio(e.target.value);
+                }}
                 placeholder="Ej: Barrio Panamá, Centro, Las Palmas..."
                 className="w-full bg-[#111111] text-white p-2 border border-[#262626] rounded-sm text-xs focus:outline-none focus:border-amber-400"
               />
+              <datalist id="barrios-reubicacion">
+                {barrios.map((name) => <option key={name} value={name} />)}
+              </datalist>
             </div>
 
             {/* Botón GPS */}
             <button
               type="button"
               onClick={handleUseGps}
-              disabled={isGpsLocating}
+              disabled={isGpsLocating || isSaving}
               className="w-full py-2 bg-[#141414] hover:bg-[#202020] text-emerald-400 border border-emerald-500/40 rounded-sm font-mono text-[11px] font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               {isGpsLocating ? (
@@ -470,7 +527,7 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
             </div>
 
             {statusMessage && (
-              <div className="p-2 bg-[#121212] border border-amber-500/40 text-amber-300 text-[11px] font-mono rounded-sm">
+              <div role="status" className="p-2 bg-[#121212] border border-amber-500/40 text-amber-300 text-[11px] font-mono rounded-sm">
                 {statusMessage}
               </div>
             )}
@@ -521,6 +578,7 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            disabled={isSaving}
             className="px-4 py-2 font-mono text-xs uppercase text-[#888888] hover:text-[#FFFFFF]"
           >
             Cancelar
@@ -529,10 +587,11 @@ export const VotalityRelocateModal: React.FC<VotalityRelocateModalProps> = ({
           <button
             type="button"
             onClick={handleSubmit}
+            disabled={isSaving || isGeocoding || isGpsLocating}
             className="px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-black font-mono text-xs uppercase font-bold tracking-wider rounded-sm flex items-center gap-2 transition-all cursor-pointer shadow-[0_0_20px_rgba(245,158,11,0.4)] active:scale-95"
           >
-            <Check className="w-4 h-4" />
-            <span>Confirmar Nueva Ubicación</span>
+            {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+            <span>{isSaving ? 'Guardando ubicación…' : 'Confirmar Nueva Ubicación'}</span>
           </button>
         </div>
       </div>

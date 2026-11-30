@@ -1,14 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { ShieldCheck, X, Mail, KeyRound, Lock, Eye, EyeOff, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
-import { updateUserPasswordInStore } from '../../utils/userStore';
 
 export interface ModalRecuperarClaveProps {
   isOpen: boolean;
   onClose: () => void;
   email: string;
   initialCodigo?: string;
-  onSuccess: (email: string, nuevaPassword?: string) => void;
-  onResendCode?: (email: string) => Promise<boolean | void>;
+  onSuccess: (email: string) => void;
 }
 
 export const ModalRecuperarClave: React.FC<ModalRecuperarClaveProps> = ({
@@ -17,7 +15,6 @@ export const ModalRecuperarClave: React.FC<ModalRecuperarClaveProps> = ({
   email: propEmail,
   initialCodigo = '',
   onSuccess,
-  onResendCode,
 }) => {
   const [email, setEmail] = useState<string>(propEmail || '');
   const [emailDestino, setEmailDestino] = useState<string>(propEmail || '');
@@ -86,30 +83,23 @@ export const ModalRecuperarClave: React.FC<ModalRecuperarClaveProps> = ({
     setEnviandoCodigo(true);
 
     try {
-      if (onResendCode) {
-        await onResendCode(cleanEmail);
-      } else {
-        const res = await fetch('/api/v1/auth/recuperar-password/', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: cleanEmail }),
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(() => null);
-          setErrorMsg(data?.error || data?.detail || 'No se pudo enviar el código al correo.');
-          return;
-        }
+      const res = await fetch('/api/v1/auth/recuperar-password/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setErrorMsg(data?.error || data?.detail || 'No se pudo solicitar el código.');
+        return;
       }
 
       // Mantener modal abierto, actualizar subtítulo y mostrar confirmación verde
       setEmailDestino(cleanEmail);
-      setInfoMsg(`✓ Código enviado a ${cleanEmail}. Escríbelo abajo.`);
+      setInfoMsg(data.mensaje || 'Si el correo está registrado, recibirás un código.');
       setCountdown(30);
-    } catch (err: any) {
-      console.warn('Error enviando código:', err);
-      setEmailDestino(cleanEmail);
-      setInfoMsg(`✓ Código enviado a ${cleanEmail}. Escríbelo abajo.`);
-      setCountdown(30);
+    } catch {
+      setErrorMsg('Error de conexión al solicitar el código.');
     } finally {
       setEnviandoCodigo(false);
     }
@@ -122,7 +112,8 @@ export const ModalRecuperarClave: React.FC<ModalRecuperarClaveProps> = ({
       e.stopPropagation();
     }
 
-    const cleanEmail = (emailDestino || email).trim().toLowerCase();
+    if (cargando || enviandoCodigo) return;
+    const cleanEmail = email.trim().toLowerCase();
     const cleanCodigo = codigo.trim().replace(/\D/g, '');
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -185,9 +176,7 @@ export const ModalRecuperarClave: React.FC<ModalRecuperarClaveProps> = ({
 
       const data = await res.json().catch(() => null);
 
-      if (res.ok || data?.success) {
-        updateUserPasswordInStore(cleanEmail, nuevaPassword);
-
+      if (res.ok && data?.success) {
         // Limpiar campos de código y contraseñas inmediatamente
         setCodigo('');
         setNuevaPassword('');
@@ -197,8 +186,7 @@ export const ModalRecuperarClave: React.FC<ModalRecuperarClaveProps> = ({
         setExitoMsg('✓ Contraseña actualizada correctamente');
 
         // Radicada con éxito: cerrar la card inmediatamente para seguir iniciando sesión con la nueva contraseña
-        onSuccess(cleanEmail, nuevaPassword);
-        onClose();
+        onSuccess(cleanEmail);
         return;
       } else {
         setErrorMsg(data?.error || data?.mensaje || data?.detail || 'Error al actualizar la contraseña. Revisa el código.');
@@ -297,6 +285,10 @@ export const ModalRecuperarClave: React.FC<ModalRecuperarClaveProps> = ({
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value);
+                    setEmailDestino('');
+                    setCodigo('');
+                    setInfoMsg('');
+                    setCountdown(0);
                     if (errorMsg) setErrorMsg('');
                   }}
                   className="w-full bg-[#141414] border border-white/30 text-white pl-9 pr-3 py-2.5 text-xs font-mono focus:border-white focus:outline-none rounded-[3.6px] transition-colors placeholder-[#555]"

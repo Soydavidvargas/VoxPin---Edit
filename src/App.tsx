@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, Suspense, lazy } from 'react';
+import React, { useEffect, useState, Suspense, lazy } from 'react';
 import {
   BrowserRouter,
   Routes,
@@ -58,7 +58,8 @@ function RutaProtegida({
   children: React.ReactElement;
 }) {
   if (!user) {
-    return <Navigate to="/login" replace />;
+    const panel = new URLSearchParams(window.location.search).get('panel');
+    return <Navigate to={panel === 'formularios' || panel === 'estadisticas' ? '/login?panel=' + panel : '/login'} replace />;
   }
   const roleUpper = (user.role || '').toUpperCase();
   if (roleUpper === 'ENCUESTADOR') {
@@ -164,7 +165,7 @@ function CheckoutWrapper({
   onBackToLanding,
 }: {
   user: UserSession | null;
-  onContinueToWorkspace: (planCode: string) => void;
+  onContinueToWorkspace: (updatedUser?: Partial<UserSession>) => void;
   onBackToLanding: () => void;
 }) {
   const [searchParams] = useSearchParams();
@@ -181,35 +182,26 @@ function CheckoutWrapper({
     <CheckoutPage
       user={user}
       selectedPlan={selectedPlan}
-      onContinueToWorkspace={() => onContinueToWorkspace(selectedPlan?.codigo?.toLowerCase() || planCode.toLowerCase())}
+      planCode={planCode}
+      onContinueToWorkspace={onContinueToWorkspace}
       onBackToLanding={onBackToLanding}
     />
   );
 }
 
-import { MASTER_TEST_USERS, findUserByEmail, updateUserPlanInStore } from './utils/userStore';
+const SESSION_STORAGE_KEY = 'votality_user';
 
-// Limpieza inicial para garantizar que el entorno inicie desde cero con el usuario master activo
-const CLEAN_SLATE_KEY = 'votality_clean_slate_reset_v4';
-if (typeof window !== 'undefined' && !localStorage.getItem(CLEAN_SLATE_KEY)) {
+function saveSession(user: UserSession | null) {
   try {
-    localStorage.removeItem('votality_user');
+    localStorage.removeItem(SESSION_STORAGE_KEY);
     localStorage.removeItem('voxpin_user');
-    localStorage.removeItem('votality_user_plan');
-    localStorage.removeItem('votality_premium_paid');
-    localStorage.removeItem('votality_invitaciones_history_v2');
-    localStorage.removeItem('votality_team_activos');
-    localStorage.removeItem('votality_last_project_name');
-    localStorage.removeItem('voxpin_last_project_name');
-    Object.keys(localStorage).forEach((key) => {
-      if (key.startsWith('voxpin_') || key.startsWith('votality_')) {
-        localStorage.removeItem(key);
-      }
-    });
-    localStorage.setItem('votality_users_db', JSON.stringify(MASTER_TEST_USERS));
-    localStorage.setItem(CLEAN_SLATE_KEY, 'done');
-  } catch (e) {
-    console.error('Error al limpiar datos previos:', e);
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    if (user) {
+      const storage = user.rememberSession === false ? sessionStorage : localStorage;
+      storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user));
+    }
+  } catch {
+    // La sesión actual sigue disponible mientras la página esté abierta.
   }
 }
 
@@ -228,42 +220,58 @@ function AppRoutes() {
     (typeof window !== 'undefined' && (window.location.hash.includes('recuperar') || window.location.search.includes('reset=1') || window.location.search.includes('codigo=')))
   );
 
-  // Estado del usuario autenticado persistido en localStorage con aislamiento estricto de licencias por cuenta
   const [currentUser, setCurrentUser] = useState<UserSession | null>(() => {
     try {
-      localStorage.removeItem('votality_user_plan');
-      localStorage.removeItem('votality_premium_paid');
-      const saved = localStorage.getItem('votality_user') || localStorage.getItem('voxpin_user');
-      if (saved) {
-        const parsed: UserSession = JSON.parse(saved);
-        if (parsed.email) {
-          const cleanEmail = parsed.email.trim().toLowerCase();
-          const specificOverride = localStorage.getItem(`votality_user_plan_${cleanEmail}`);
-          if (specificOverride === 'PREMIUM') {
-            parsed.planTier = 'PREMIUM';
-            parsed.plan = {
-              codigo: 'PREMIUM',
-              nombre: 'Plan Premium',
-              limite_encuestadores: 30,
-              limite_pines: 1000,
-            };
-          } else {
-            // Si no tiene override específico a su correo, restaurar al plan original registrado en base de datos
-            const dbUser = findUserByEmail(cleanEmail);
-            if (dbUser) {
-              parsed.planTier = dbUser.planTier;
-              parsed.role = dbUser.role;
-              parsed.plan = dbUser.plan;
-            }
+      const saved = sessionStorage.getItem(SESSION_STORAGE_KEY) ||
+        localStorage.getItem(SESSION_STORAGE_KEY) || localStorage.getItem('voxpin_user');
+      const session = saved ? JSON.parse(saved) as UserSession : null;
+      return session?.token ? session : null;
+    } catch {
+      return null;
+    }
+  });
+  const [checkingSession, setCheckingSession] = useState(Boolean(currentUser));
+  const sessionToken = currentUser?.token;
+
+  useEffect(() => {
+    if (!sessionToken) return;
+    const controller = new AbortController();
+    let revision = 0;
+    const refresh = async () => {
+      const request = ++revision;
+      try {
+        const response = await fetch('/api/v1/auth/session/', {
+          headers: { Authorization: 'Token ' + sessionToken },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        });
+        if (controller.signal.aborted || request !== revision) return;
+        if (response.status === 401) {
+          saveSession(null);
+          setCurrentUser(null);
+        } else if (response.ok) {
+          const data = await response.json();
+          if (data?.user?.id && !controller.signal.aborted && request === revision) {
+            setCurrentUser((current) => {
+              if (!current || current.token !== sessionToken) return current;
+              const user = { ...current, ...data.user };
+              saveSession(user);
+              return user;
+            });
           }
         }
-        return parsed;
+      } catch {
+        // Conserva la sesión local cuando el servidor esté temporalmente indisponible.
+      } finally {
+        if (!controller.signal.aborted && request === revision) setCheckingSession(false);
       }
-    } catch (e) {
-      console.error(e);
-    }
-    return null;
-  });
+    };
+    void refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refresh);
+    };
+  }, [sessionToken]);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -274,36 +282,30 @@ function AppRoutes() {
 
   const handleLoginSuccess = (user: UserSession) => {
     setCurrentUser(user);
-    try {
-      localStorage.setItem('votality_user', JSON.stringify(user));
-    } catch (e) {
-      console.error(e);
-    }
+    saveSession(user);
     showToast(`¡Bienvenido de vuelta, ${user.name}!`);
-    navigate('/mapa');
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const planParam = params?.get('plan') || params?.get('tipo_plan');
+    const redirectParam = params?.get('redirect');
+    if ((redirectParam === 'pago' || planParam) && planParam?.toLowerCase() !== 'free') {
+      navigate('/pago?plan=' + encodeURIComponent((planParam || 'premium').toLowerCase()));
+    } else {
+      const panel = params?.get('panel');
+      navigate(panel === 'formularios' || panel === 'estadisticas' ? '/mapa?panel=' + panel : '/mapa');
+    }
   };
 
   const handleRegisterSuccess = (user: UserSession, plan?: CampaignPlanTier | null) => {
     setCurrentUser(user);
-    try {
-      localStorage.setItem('votality_user', JSON.stringify(user));
-    } catch (e) {
-      console.error(e);
-    }
-    const planUpper = (user.planTier || plan?.codigo || '').toUpperCase();
-    const isPaid =
-      typeof window !== 'undefined' &&
-      (new URLSearchParams(window.location.search).get('pagado') === 'true' ||
-        localStorage.getItem('votality_premium_paid') === 'true');
-
-    if (planUpper === 'FREE' || planUpper === 'PREMIUM' || isPaid || !plan) {
-      // Plan Básico o Plan Premium Pagado: pasa directo al mapa sin pasar por checkout
-      showToast(`¡Bienvenido a Votality, ${user.name}! Tu mesa de trabajo está lista.`);
-      navigate('/mapa');
+    saveSession(user);
+    const requestedPlan = (searchParams.get('plan') || searchParams.get('tipo_plan') || '').toUpperCase();
+    const paidPlan = plan?.codigo || (requestedPlan === 'PREMIUM' ? requestedPlan : undefined);
+    if (paidPlan && paidPlan.toUpperCase() !== 'FREE') {
+      showToast('¡Cuenta creada con éxito, ' + user.name + '!');
+      navigate('/pago?plan=' + encodeURIComponent(paidPlan.toLowerCase()));
     } else {
-      // Plan por Campaña pendiente de pago: redirige a pantalla temporal de pago
-      showToast(`¡Cuenta creada con éxito, ${user.name}!`);
-      navigate(`/pago?plan=${plan.codigo}`);
+      showToast('¡Bienvenido a Votality, ' + user.name + '! Tu mesa de trabajo está lista.');
+      navigate('/mapa');
     }
   };
 
@@ -326,39 +328,26 @@ function AppRoutes() {
   };
 
   const handleLogout = () => {
-    setCurrentUser(null);
-    try {
-      localStorage.removeItem('votality_user');
-      localStorage.removeItem('voxpin_user');
-      localStorage.removeItem('votality_user_plan');
-      localStorage.removeItem('votality_premium_paid');
-    } catch (e) {
-      console.error(e);
+    if (currentUser?.token) {
+      void fetch('/api/v1/auth/logout/', {
+        method: 'POST',
+        headers: { Authorization: 'Token ' + currentUser.token },
+      }).catch(() => {});
     }
+    setCurrentUser(null);
+    saveSession(null);
     showToast('Has cerrado sesión correctamente.', 3000);
     navigate('/');
   };
 
   const handleUpdateProjectName = (name: string) => {
-    try {
-      localStorage.setItem('votality_last_project_name', name);
-    } catch (e) {
-      console.error(e);
-    }
-    if (currentUser) {
-      const updatedUser: UserSession = {
-        ...currentUser,
-        projectName: name,
-        proyecto_nombre: name,
-      };
-      setCurrentUser(updatedUser);
-      try {
-        localStorage.setItem('votality_user', JSON.stringify(updatedUser));
-      } catch (e) {
-        console.error(e);
-      }
-    }
+    if (!currentUser) return;
+    const updatedUser = { ...currentUser, projectName: name, proyecto_nombre: name };
+    setCurrentUser(updatedUser);
+    saveSession(updatedUser);
   };
+
+  if (checkingSession) return <PageLoader />;
 
   return (
     <>
@@ -388,10 +377,19 @@ function AppRoutes() {
                   onOpenAuth={(mode) => navigate(mode === 'register' ? '/registro' : '/login')}
                   onSelectBasicPlan={() => navigate('/registro?plan=free&rol=director_free')}
                   onSelectCampaignPlan={(plan) => {
-                    navigate(`/pago?plan=${plan.codigo.toLowerCase()}&rol=director_campana`);
+                    const code = plan.codigo.toLowerCase();
+                    if (currentUser) {
+                      navigate(`/pago?plan=${code}&rol=director_campana`);
+                    } else {
+                      navigate(`/login?plan=${code}&redirect=pago`);
+                    }
                   }}
                   onSelectPremiumPlan={() => {
-                    navigate('/pago?plan=premium&rol=director_campana');
+                    if (currentUser) {
+                      navigate('/pago?plan=premium&rol=director_campana');
+                    } else {
+                      navigate('/login?plan=premium&redirect=pago');
+                    }
                   }}
                   onOpenWorkspace={() => navigate('/mapa')}
                   onLogout={handleLogout}
@@ -485,47 +483,20 @@ function AppRoutes() {
             element={
               <CheckoutWrapper
                 user={currentUser}
-                onContinueToWorkspace={(planCode) => {
-                  const upperPlan = (planCode || 'PREMIUM').toUpperCase();
-                  if (currentUser) {
-                    const cleanEmail = currentUser.email?.trim().toLowerCase();
-                    const limiteEnc = upperPlan === 'PREMIUM' ? 30 : upperPlan === 'MUNICIPAL' ? 50 : upperPlan === 'DEPARTAMENTAL' ? 200 : 15;
-                    const limitePin = upperPlan === 'PREMIUM' ? 1000 : upperPlan === 'MUNICIPAL' ? 50000 : upperPlan === 'DEPARTAMENTAL' ? 250000 : 10000;
-                    const updatedUser: UserSession = {
-                      ...currentUser,
-                      planTier: upperPlan,
-                      role: upperPlan === 'FREE' ? 'USUARIO_FREE' : 'ADMIN_CAMPANA',
-                      plan: {
-                        codigo: upperPlan,
-                        nombre:
-                          upperPlan === 'PREMIUM'
-                            ? 'Plan Premium'
-                            : `Plan Campaña ${planCode.charAt(0).toUpperCase() + planCode.slice(1)}`,
-                        limite_encuestadores: limiteEnc,
-                        limite_pines: limitePin,
-                      },
-                    };
-                    setCurrentUser(updatedUser);
-                    try {
-                      localStorage.setItem('votality_user', JSON.stringify(updatedUser));
-                      if (cleanEmail) {
-                        localStorage.setItem(`votality_user_plan_${cleanEmail}`, upperPlan);
-                        updateUserPlanInStore(cleanEmail, upperPlan);
-                      }
-                    } catch (e) {
-                      console.error(e);
-                    }
-                    showToast(`¡Tu cuenta ha sido actualizada al nuevo ${updatedUser.plan?.nombre}!`);
-                    navigate('/mapa');
-                  } else {
-                    navigate(`/registro?plan=${planCode}&rol=director_campana&pagado=true`);
-                  }
+                onContinueToWorkspace={(updatedUser) => {
+                  if (!currentUser || !updatedUser) return;
+                  const user = { ...currentUser, ...updatedUser };
+                  setCurrentUser(user);
+                  saveSession(user);
+                  showToast('Tu pago fue confirmado.');
+                  navigate('/mapa');
                 }}
+
                 onBackToLanding={() => navigate('/')}
               />
             }
           />
-          <Route path="/checkout" element={<Navigate to="/pago" replace />} />
+          <Route path="/checkout" element={<Navigate to={"/pago" + window.location.search} replace />} />
 
           {/* Términos y Condiciones, Suscripciones y Políticas */}
           <Route path="/terminos" element={<TermsPage />} />

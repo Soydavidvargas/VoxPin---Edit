@@ -3,15 +3,13 @@ import { ArrowRight, FolderGit2, Sparkles, AlertCircle, Loader2 } from 'lucide-r
 
 interface VotalityProjectSetupModalProps {
   isOpen: boolean;
-  userEmail?: string;
-  userId?: string;
+  userToken?: string;
   onProjectSaved: (projectName: string) => void;
 }
 
 export const VotalityProjectSetupModal: React.FC<VotalityProjectSetupModalProps> = ({
   isOpen,
-  userEmail,
-  userId,
+  userToken,
   onProjectSaved,
 }) => {
   const [projectName, setProjectName] = useState('');
@@ -22,6 +20,7 @@ export const VotalityProjectSetupModal: React.FC<VotalityProjectSetupModalProps>
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     const cleanName = projectName.trim();
     if (!cleanName) {
       setError('Por favor ingresa un nombre para tu proyecto de investigación.');
@@ -32,21 +31,20 @@ export const VotalityProjectSetupModal: React.FC<VotalityProjectSetupModalProps>
     setError(null);
 
     try {
-      // Intentar persistir en backend Django si está disponible
-      await fetch('/api/v1/proyecto/definir/', {
+      const response = await fetch('/api/v1/proyecto/definir/', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nombre: cleanName,
-          email: userEmail,
-          user_id: userId,
-        }),
-      }).catch(() => null);
-    } catch {
-      // Modo offline transparente
+        headers: { 'Content-Type': 'application/json', ...(userToken ? { Authorization: 'Token ' + userToken } : {}) },
+        body: JSON.stringify({ nombre: cleanName }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || 'No se pudo guardar el nombre del proyecto.');
+      }
+      onProjectSaved(data.nombre || cleanName);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'No se pudo guardar el nombre del proyecto.');
     } finally {
       setLoading(false);
-      onProjectSaved(cleanName);
     }
   };
 

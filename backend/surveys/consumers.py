@@ -4,7 +4,11 @@ Broadcasts new pins streamed from Kafka directly into the Leaflet Map in real ti
 """
 
 import json
+from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
+
+from .models import Usuario
+from .survey_lifecycle import campanas_disponibles
 
 
 class SurveyPinConsumer(AsyncWebsocketConsumer):
@@ -13,6 +17,9 @@ class SurveyPinConsumer(AsyncWebsocketConsumer):
     """
     async def connect(self):
         self.campaign_id = self.scope['url_route']['kwargs']['campaign_id']
+        if not await self.can_subscribe():
+            await self.close(code=4403)
+            return
         self.room_group_name = f"campaign_{self.campaign_id}"
 
         # Unirse al grupo de difusión de la campaña
@@ -31,11 +38,24 @@ class SurveyPinConsumer(AsyncWebsocketConsumer):
         }))
 
     async def disconnect(self, close_code):
-        # Abandonar el grupo
-        await self.channel_layer.group_discard(
-            self.room_group_name,
-            self.channel_name
-        )
+        if hasattr(self, 'room_group_name'):
+            await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
+
+    @database_sync_to_async
+    def can_subscribe(self):
+        usuario = self.scope.get('user')
+        authorization = dict(self.scope.get('headers', [])).get(b'authorization', b'').split()
+        if authorization:
+            if len(authorization) != 2 or authorization[0].lower() not in (b'bearer', b'token'):
+                return False
+            try:
+                token = authorization[1].decode('ascii')
+            except UnicodeDecodeError:
+                return False
+            usuario = Usuario.objects.filter(is_active=True, active_session_token=token).first()
+        if not usuario or not usuario.is_authenticated or not usuario.is_active:
+            return False
+        return campanas_disponibles(usuario, solo_administradas=True).filter(pk=self.campaign_id).exists()
 
     async def receive(self, text_data):
         """

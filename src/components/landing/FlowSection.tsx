@@ -15,35 +15,27 @@ export const FlowSection: React.FC = () => {
   const steps = [
     {
       num: '01',
-      title: 'Encuestador registra',
-      tag: 'APP MÓVIL // GPS',
-      desc: 'El encuestador en campo captura nombre, edad, cédula, teléfono y dirección exacta o barrio desde su teléfono.',
+      title: 'Registra la encuesta',
+      desc: 'Completa el formulario desde el celular.',
       icon: Smartphone,
-      badge: 'CAMPO',
     },
     {
       num: '02',
-      title: 'Pin en el mapa',
-      tag: 'MAPEO // AGRUPACIÓN',
-      desc: 'Cada encuestado se posiciona como un pin. Si varias personas viven en la misma dirección, se reúnen en un solo pin interactivo.',
+      title: 'Marca el lugar',
+      desc: 'Las encuestas de una misma dirección aparecen juntas en el mapa.',
       icon: MapPin,
-      badge: 'TIEMPO REAL',
     },
     {
       num: '03',
-      title: 'Dashboard automático',
-      tag: 'ESTADÍSTICA // ZONAS',
-      desc: 'Los datos alimentan al instante métricas por zona, cruce demográfico vs. población total censada y tendencias sectoriales.',
+      title: 'Consulta las respuestas',
+      desc: 'Revisa cuántas encuestas llevan y compara los resultados por zona.',
       icon: BarChart3,
-      badge: 'ALGORITMO',
     },
     {
       num: '04',
-      title: 'Informe PDF / Excel',
-      tag: 'EXPORTACIÓN // CRUDA',
-      desc: 'Descarga instantánea de informes ejecutivos con gráficos numéricos y bases de datos tabuladas para análisis crudo.',
+      title: 'Descarga los resultados',
+      desc: 'Exporta los resultados en PDF o Excel si tu plan lo incluye.',
       icon: FileSpreadsheet,
-      badge: 'ENTREGA',
     },
   ];
 
@@ -64,30 +56,11 @@ export const FlowSection: React.FC = () => {
             </div>
           ) : (
             <>
-              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-[3.6px] bg-white text-black font-mono text-[11px] font-bold tracking-wider uppercase mb-4">
-                VISIÓN GENERAL · PÁGINA 2
-              </div>
               <h2 className="text-4xl sm:text-5xl font-normal text-white tracking-[-0.03em] leading-[0.95]">
-                De una idea de voto a una plataforma completa
+                Cómo funciona
               </h2>
-              <p className="text-base sm:text-[18px] text-[#d4d4d4] mt-4 leading-[1.62] tracking-[-0.03em] max-w-2xl">
-                El punto de partida fue una necesidad concreta: contar con una herramienta eficiente que permita mapear la intención de voto. Al escalar la idea, el objetivo real pasó a ser un <strong className="text-white font-medium">aplicativo web y móvil de encuestas geolocalizadas, altamente personalizable</strong>.
-              </p>
             </>
           )}
-        </ScrollReveal>
-
-        {/* EL FLUJO EN UNA IMAGEN Header */}
-        <ScrollReveal delay={100} className="mb-6 flex items-center justify-between border-b border-[#2e2e2e] pb-3">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 bg-white rounded-[1px]" />
-            <span className="font-mono text-xs font-bold uppercase tracking-wider text-white">
-              EL FLUJO EN UNA IMAGEN
-            </span>
-          </div>
-          <span className="font-mono text-xs text-[#8a8a8a] hidden sm:inline">
-            // TELEMETRÍA DE CAMPO A DECISIÓN ESTRATÉGICA
-          </span>
         </ScrollReveal>
 
         {/* 4 Steps Grid (Live or Skeleton) */}
@@ -145,7 +118,7 @@ export const FlowSection: React.FC = () => {
                           <source srcSet={stepImages[idx]} type="image/webp" />
                           <img
                             src={stepImages[idx]}
-                            alt={step.title}
+                            alt=""
                             loading="lazy"
                             decoding="async"
                             width="400"
@@ -154,35 +127,19 @@ export const FlowSection: React.FC = () => {
                           />
                         </picture>
                         <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-transparent to-transparent pointer-events-none" />
-                        <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-[2px] bg-black/80 border border-white/20 font-mono text-[9px] text-[#cccccc] uppercase">
-                          FASE 0{idx + 1} // WEBP
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between mb-3">
-                        <span className="font-mono text-2xl font-light text-white">
-                          {step.num}
-                        </span>
-                        <span className="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-[3.6px] border border-[#2e2e2e] text-[#8a8a8a]">
-                          {step.badge}
-                        </span>
                       </div>
 
                       <h3 className="text-xl font-normal text-white tracking-[-0.03em] mb-1">
                         {step.title}
                       </h3>
                       
-                      <div className="font-mono text-[11px] text-[#d4d4d4] uppercase tracking-wider mb-3">
-                        {step.tag}
-                      </div>
-
                       <p className="text-sm text-[#8a8a8a] leading-[1.6]">
                         {step.desc}
                       </p>
                     </div>
 
                     <div className="pt-5 mt-5 border-t border-[#2e2e2e] flex items-center justify-between font-mono text-[11px] text-[#8a8a8a]">
-                      <span>FASE {step.num}</span>
+                      <span>Paso {idx + 1}</span>
                       <Icon className="w-4 h-4 text-[#8a8a8a] group-hover:text-emerald-400 transition-colors" />
                     </div>
                   </div>

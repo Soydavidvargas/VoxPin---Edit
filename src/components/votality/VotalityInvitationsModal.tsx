@@ -10,6 +10,7 @@ interface VotalityInvitationsModalProps {
   activeInterviewersCount?: number;
   maxInterviewers: number;
   onNavigateToJoin?: (token: string) => void;
+  sessionToken?: string;
   campanaId?: string;
   onSyncInterviewers?: (activos: EntrevistadorActivo[]) => void;
 }
@@ -20,6 +21,7 @@ export const VotalityInvitationsModal: React.FC<VotalityInvitationsModalProps> =
   adminTier,
   maxInterviewers,
   onNavigateToJoin,
+  sessionToken,
   campanaId = 'camp-default',
   onSyncInterviewers,
 }) => {
@@ -67,6 +69,7 @@ export const VotalityInvitationsModal: React.FC<VotalityInvitationsModalProps> =
         {/* Modal Body: Módulo Simplificado de Entrevistadores */}
         <div className="p-4 sm:p-6 overflow-y-auto">
           <ModuloEntrevistadores
+            sessionToken={sessionToken}
             campanaId={campanaId}
             tipoPlan={planLabel}
             limiteCupos={maxInterviewers}

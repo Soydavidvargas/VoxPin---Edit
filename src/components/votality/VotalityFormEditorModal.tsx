@@ -15,6 +15,9 @@ import {
   CheckSquare,
   Layers,
   Loader2,
+  Info,
+  Edit3,
+  BarChart3,
 } from 'lucide-react';
 import { FormField, SurveyTemplate, UserRole } from '../../types/votality';
 import { DEFAULT_HABEAS_DATA_TEXT, INITIAL_FORM_FIELDS } from '../../data/votalityMock';
@@ -29,6 +32,7 @@ interface VotalityFormEditorModalProps {
   onSelectActiveTemplate?: (template: SurveyTemplate) => Promise<void>;
   onClose: () => void;
   userRole: UserRole;
+  surveys?: any[];
 }
 
 const NATIVE_FIELD_IDS = ['nombre', 'cedula', 'direccion'];
@@ -43,8 +47,8 @@ function normalizeClientField(field: Partial<FormField>): FormField {
     field.censurado !== undefined
       ? field.censurado
       : field.censurar !== undefined
-      ? field.censurar
-      : id === 'cedula'
+        ? field.censurar
+        : id === 'cedula'
   );
   const nativo =
     NATIVE_FIELD_IDS.includes(id) ||
@@ -103,6 +107,7 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
   onDeleteTemplate,
   onSelectActiveTemplate,
   onClose,
+  surveys = [],
 }) => {
   const createFreshNativeFields = (): FormField[] => [
     normalizeClientField({
@@ -186,6 +191,9 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
   const isCreatingNew = plantillaActivaId === null;
   const [draft, setDraft] = useState<SurveyTemplate>(() => buildDraftFromTemplate(activeTemplate));
   const [recentlyAddedIds, setRecentlyAddedIds] = useState<string[]>([]);
+  const [showHabeasInfoModal, setShowHabeasInfoModal] = useState(false);
+  const [activeTab, setActiveTab] = useState<'plantillas' | 'preguntas' | 'activas'>('plantillas');
+  const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
 
   // Estados para añadir campo personalizado
   const [newLabel, setNewLabel] = useState('');
@@ -443,12 +451,23 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
               Plantillas de Encuesta, Responsabilidades y Censura de Datos
             </h2>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-[#888888] hover:text-[#FFFFFF] hover:bg-[#1a1a1a] rounded-sm transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowHabeasInfoModal(true)}
+              className="px-2.5 py-1.5 text-[#00FF85] hover:text-white bg-[#07120d] hover:bg-[#10261b] border border-[#00FF85]/40 rounded-sm transition-colors cursor-pointer flex items-center gap-1.5 font-mono text-[10px] uppercase font-bold"
+              title="Información legal y Cláusula de Protección de Datos (Ley 1581 de 2012)"
+            >
+              <Info className="w-4 h-4" />
+              <span className="hidden sm:inline">Info / Ley 1581</span>
+            </button>
+            <button
+              onClick={onClose}
+              className="p-1.5 text-[#888888] hover:text-[#FFFFFF] hover:bg-[#1a1a1a] rounded-sm transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Selector Horizontal de Plantillas Guardadas en la Nube + Botón "+ NUEVA PLANTILLA" siempre visible */}
@@ -465,18 +484,16 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
                   key={tpl.id}
                   type="button"
                   onClick={() => handleSelectExisting(tpl)}
-                  className={`px-2.5 py-1 rounded-xs font-mono text-[11px] border transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                    isSelected
-                      ? 'bg-white text-black border-white font-bold'
-                      : 'bg-[#141414] text-[#cccccc] border-[#2e2e2e] hover:border-white'
-                  }`}
+                  className={`px-2.5 py-1 rounded-xs font-mono text-[11px] border transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${isSelected
+                    ? 'bg-white text-black border-white font-bold'
+                    : 'bg-[#141414] text-[#cccccc] border-[#2e2e2e] hover:border-white'
+                    }`}
                 >
                   <span>{tpl.nombre}</span>
                   {tpl.activa && (
                     <span
-                      className={`text-[9px] uppercase px-1 rounded-xs ${
-                        isSelected ? 'bg-black text-[#00FF85]' : 'bg-[#003820] text-[#00FF85]'
-                      }`}
+                      className={`text-[9px] uppercase px-1 rounded-xs ${isSelected ? 'bg-black text-[#00FF85]' : 'bg-[#003820] text-[#00FF85]'
+                        }`}
                     >
                       Activa
                     </span>
@@ -500,11 +517,10 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
               id="btn-nueva-plantilla"
               type="button"
               onClick={handleStartNewTemplate}
-              className={`px-3 py-1.5 rounded-xs font-mono text-[11px] uppercase font-bold border transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 ${
-                isCreatingNew
-                  ? 'bg-[#00FF85] text-black border-[#00FF85] shadow-[0_0_12px_rgba(0,255,133,0.35)]'
-                  : 'bg-[#141414] hover:bg-white text-white hover:text-black border-[#555555] hover:border-white'
-              }`}
+              className={`px-3 py-1.5 rounded-xs font-mono text-[11px] uppercase font-bold border transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 ${isCreatingNew
+                ? 'bg-[#00FF85] text-black border-[#00FF85] shadow-[0_0_12px_rgba(0,255,133,0.35)]'
+                : 'bg-[#141414] hover:bg-white text-white hover:text-black border-[#555555] hover:border-white'
+                }`}
               title="Reiniciar formulario para crear una nueva plantilla independiente"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -513,9 +529,52 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
           </div>
         </div>
 
+        {/* Barra de 3 Secciones (Tabs): 1. Plantillas | 2. Preguntas | 3. Activas y Uso */}
+        <div className="px-5 py-2.5 bg-[#080808] border-b border-[#222222] grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('plantillas')}
+            className={`py-2 px-3 rounded-sm font-mono text-xs uppercase tracking-wider font-bold transition-all cursor-pointer flex items-center justify-center gap-2 border ${
+              activeTab === 'plantillas'
+                ? 'bg-white text-black border-white shadow-sm'
+                : 'bg-[#121212] text-[#aaaaaa] border-[#262626] hover:text-white hover:border-[#444444]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span className="truncate">1. Plantillas ({templates.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('preguntas')}
+            className={`py-2 px-3 rounded-sm font-mono text-xs uppercase tracking-wider font-bold transition-all cursor-pointer flex items-center justify-center gap-2 border ${
+              activeTab === 'preguntas'
+                ? 'bg-white text-black border-white shadow-sm'
+                : 'bg-[#121212] text-[#aaaaaa] border-[#262626] hover:text-white hover:border-[#444444]'
+            }`}
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            <span className="truncate">2. Preguntas ({draft.campos.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('activas')}
+            className={`py-2 px-3 rounded-sm font-mono text-xs uppercase tracking-wider font-bold transition-all cursor-pointer flex items-center justify-center gap-2 border ${
+              activeTab === 'activas'
+                ? 'bg-[#00FF85] text-black border-[#00FF85] shadow-sm'
+                : 'bg-[#121212] text-[#aaaaaa] border-[#262626] hover:text-[#00FF85] hover:border-[#00FF85]/50'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span className="truncate">3. Activas y Uso</span>
+          </button>
+        </div>
+
         {/* Body */}
         <div className="p-5 overflow-y-auto flex-1 space-y-6 text-xs">
           {/* SECCIÓN 1: NOMBRE Y RESPONSABILIDADES */}
+          {activeTab === 'plantillas' && (
           <div className="p-4 bg-[#0a0a0a] border border-[#262626] rounded-sm space-y-3">
             <div className="flex items-center justify-between">
               <div className="font-mono text-[11px] uppercase tracking-wider text-white font-bold flex items-center gap-1.5">
@@ -562,8 +621,10 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
               />
             </div>
           </div>
+          )}
 
           {/* SECCIÓN 2: CAMPOS ESTÁNDAR + PERSONALIZADOS + CENSURA DE DATOS SENSIBLES */}
+          {activeTab === 'preguntas' && (
           <div className="space-y-3">
             <div className="font-mono text-[11px] uppercase tracking-wider text-white font-bold flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-1.5">
@@ -590,19 +651,18 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
                   field.id === 'cedula'
                     ? maskSensitiveValue('1075234567', 'cedula')
                     : field.id === 'direccion'
-                    ? maskSensitiveValue('Cra 14 # 22-45', 'direccion')
-                    : maskSensitiveValue('Dato sensible ejemplo', field.id);
+                      ? maskSensitiveValue('Cra 14 # 22-45', 'direccion')
+                      : maskSensitiveValue('Dato sensible ejemplo', field.id);
 
                 return (
                   <div
                     key={field.id}
-                    className={`p-3 rounded-sm border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-                      isJustAdded
-                        ? 'bg-[#081710] border-[#00FF85]/60'
-                        : isCensored
+                    className={`p-3 rounded-sm border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${isJustAdded
+                      ? 'bg-[#081710] border-[#00FF85]/60'
+                      : isCensored
                         ? 'bg-[#12100a] border-amber-500/50'
                         : 'bg-[#0d0d0d] border-[#222222] hover:border-[#333333]'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <span className="font-mono text-[11px] text-[#666666] w-5 pt-0.5 shrink-0">
@@ -639,16 +699,16 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
                               {fieldType === 'text'
                                 ? 'Texto (Abierta)'
                                 : fieldType === 'number'
-                                ? 'Número'
-                                : fieldType === 'date'
-                                ? 'Fecha'
-                                : fieldType === 'select'
-                                ? 'Lista desplegable'
-                                : fieldType === 'radio'
-                                ? 'Selección única'
-                                : fieldType === 'checkbox'
-                                ? 'Opción múltiple'
-                                : 'Booleano (Sí/No)'}
+                                  ? 'Número'
+                                  : fieldType === 'date'
+                                    ? 'Fecha'
+                                    : fieldType === 'select'
+                                      ? 'Lista desplegable'
+                                      : fieldType === 'radio'
+                                        ? 'Selección única'
+                                        : fieldType === 'checkbox'
+                                          ? 'Opción múltiple'
+                                          : 'Booleano (Sí/No)'}
                             </strong>
                           </span>
                           {fieldOptions && fieldOptions.length > 0 && (
@@ -670,11 +730,10 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
                         role="switch"
                         aria-checked={isCensored}
                         onClick={() => handleToggleCensurar(field.id)}
-                        className={`px-2.5 py-1.5 rounded-xs border font-mono text-[10px] uppercase tracking-wider font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                          isCensored
-                            ? 'bg-amber-500 text-black border-amber-400 shadow-sm'
-                            : 'bg-[#141414] text-[#999999] border-[#333333] hover:text-white hover:border-[#666666]'
-                        }`}
+                        className={`px-2.5 py-1.5 rounded-xs border font-mono text-[10px] uppercase tracking-wider font-bold flex items-center gap-1.5 transition-all cursor-pointer ${isCensored
+                          ? 'bg-amber-500 text-black border-amber-400 shadow-sm'
+                          : 'bg-[#141414] text-[#999999] border-[#333333] hover:text-white hover:border-[#666666]'
+                          }`}
                         title="Enmascara este campo en Padrón, Mapa y Exportaciones"
                       >
                         {isCensored ? (
@@ -690,11 +749,10 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
                           <button
                             type="button"
                             onClick={() => handleToggleRequired(field.id)}
-                            className={`px-2 py-1.5 rounded-xs border text-[10px] font-mono cursor-pointer ${
-                              isRequired
-                                ? 'border-[#00FF85]/50 bg-[#003820] text-[#00FF85] font-bold'
-                                : 'border-[#2e2e2e] bg-[#141414] text-[#aaaaaa] hover:text-white'
-                            }`}
+                            className={`px-2 py-1.5 rounded-xs border text-[10px] font-mono cursor-pointer ${isRequired
+                              ? 'border-[#00FF85]/50 bg-[#003820] text-[#00FF85] font-bold'
+                              : 'border-[#2e2e2e] bg-[#141414] text-[#aaaaaa] hover:text-white'
+                              }`}
                             title="Alternar si es obligatorio"
                           >
                             {isRequired ? 'Oblig.' : 'Opc.'}
@@ -716,15 +774,15 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
             </div>
 
             {/* Añadir Pregunta Personalizada */}
-            <div className="p-4 bg-[#0a0a0a] border border-[#2a2a2a] rounded-sm space-y-3">
-              <div className="font-mono text-[11px] uppercase tracking-wider text-white flex items-center gap-1.5">
-                <Plus className="w-3.5 h-3.5" />
+            <div className="p-4 sm:p-5 bg-[#0d0d0d] border border-[#333333] rounded-sm space-y-4">
+              <div className="font-mono text-xs font-bold uppercase tracking-wider text-[#00FF85] flex items-center gap-2">
+                <Plus className="w-4 h-4" />
                 Añadir Campo Personalizado a la Plantilla
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-mono text-[10px] text-[#888888] mb-1">
+                  <label className="block font-mono text-xs font-semibold text-[#d4d4d4] mb-1.5">
                     Nombre de la pregunta *
                   </label>
                   <input
@@ -732,18 +790,18 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
                     value={newLabel}
                     onChange={(e) => setNewLabel(e.target.value)}
                     placeholder="Ej: Teléfono de contacto / Necesidad prioritaria"
-                    className="w-full bg-[#141414] text-white text-xs p-2 border border-[#333333] focus:border-white rounded-sm focus:outline-none"
+                    className="w-full bg-[#161616] text-white text-sm px-3.5 py-2.5 border border-[#3d3d3d] focus:border-[#00FF85] placeholder-[#737373] rounded-sm focus:outline-none transition-colors"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-mono text-[10px] text-[#888888] mb-1">
+                  <label className="block font-mono text-xs font-semibold text-[#d4d4d4] mb-1.5">
                     Tipo de campo
                   </label>
                   <select
                     value={newType}
                     onChange={(e) => setNewType(e.target.value as FormField['type'])}
-                    className="w-full bg-[#141414] text-white text-xs p-2 border border-[#333333] focus:border-white rounded-sm focus:outline-none font-mono cursor-pointer"
+                    className="w-full bg-[#161616] text-white text-sm px-3.5 py-2.5 border border-[#3d3d3d] focus:border-[#00FF85] rounded-sm focus:outline-none font-mono cursor-pointer transition-colors"
                   >
                     <option value="text">Texto (Abierta)</option>
                     <option value="number">Número</option>
@@ -758,7 +816,7 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
 
               {(newType === 'select' || newType === 'radio' || newType === 'checkbox') && (
                 <div>
-                  <label className="block font-mono text-[10px] text-[#888888] mb-1">
+                  <label className="block font-mono text-xs font-semibold text-[#d4d4d4] mb-1.5">
                     Opciones de respuesta (separadas por coma) *
                   </label>
                   <input
@@ -766,32 +824,32 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
                     value={newOptionsText}
                     onChange={(e) => setNewOptionsText(e.target.value)}
                     placeholder="ej. Sí, No, No sabe"
-                    className="w-full bg-[#141414] text-white text-xs p-2 border border-[#333333] focus:border-white rounded-sm focus:outline-none font-mono"
+                    className="w-full bg-[#161616] text-white text-sm px-3.5 py-2.5 border border-[#3d3d3d] focus:border-[#00FF85] placeholder-[#737373] rounded-sm focus:outline-none font-mono transition-colors"
                   />
-                  <p className="text-[10px] text-[#777777] font-mono mt-0.5">
-                    Ingresa las opciones separadas por coma (ej. Sí, No, No sabe). Se guardarán en el arreglo opciones de la plantilla.
+                  <p className="text-[11px] text-[#999999] font-mono mt-1">
+                    Ingresa las opciones separadas por coma (ej. Sí, No, No sabe).
                   </p>
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1a1a1a]">
-                <div className="flex flex-wrap items-center gap-4">
-                  <label className="flex items-center gap-2 cursor-pointer font-mono text-[11px] text-[#cccccc]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#222222]">
+                <div className="flex flex-wrap items-center gap-5">
+                  <label className="flex items-center gap-2 cursor-pointer font-mono text-xs text-[#e5e5e5]">
                     <input
                       type="checkbox"
                       checked={newRequired}
                       onChange={(e) => setNewRequired(e.target.checked)}
-                      className="accent-white"
+                      className="w-4 h-4 accent-[#00FF85] cursor-pointer"
                     />
                     <span>Respuesta obligatoria</span>
                   </label>
 
-                  <label className="flex items-center gap-2 cursor-pointer font-mono text-[11px] text-amber-300">
+                  <label className="flex items-center gap-2 cursor-pointer font-mono text-xs text-amber-300">
                     <input
                       type="checkbox"
                       checked={newCensurar}
                       onChange={(e) => setNewCensurar(e.target.checked)}
-                      className="accent-amber-400"
+                      className="w-4 h-4 accent-amber-400 cursor-pointer"
                     />
                     <span>Censurar dato sensible</span>
                   </label>
@@ -808,68 +866,72 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
               </div>
             </div>
           </div>
+          )}
 
-          {/* SECCIÓN 3: CLÁUSULA OBLIGATORIA DE HABEAS DATA (LEY 1581 DE 2012) */}
-          <div className="p-4 bg-[#07120d] border border-[#00FF85]/40 rounded-sm space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-mono text-[11px] uppercase tracking-wider text-[#00FF85] font-bold flex items-center gap-1.5">
-                <Scale className="w-4 h-4" />
-                <span>3. Cláusula Obligatoria de Protección de Datos (Habeas Data - Ley 1581 de 2012)</span>
+          {/* SECCIÓN 3: PLANTILLAS ACTIVAS Y USO EN ENCUESTAS */}
+          {activeTab === 'activas' && (
+            <div className="space-y-4">
+              <div className="p-4 bg-[#0a0a0a] border border-[#262626] rounded-sm space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="font-mono text-xs uppercase tracking-wider text-[#00FF85] font-bold flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4" />
+                    <span>Plantillas Activas y Uso en Encuestas ({surveys.length} totales)</span>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  {templates.map((tpl) => {
+                    const isAct = tpl.activa || tpl.id === activeTemplate?.id;
+                    const usageCount = surveys.filter(
+                      (s: any) =>
+                        s.plantillaId === tpl.id ||
+                        (!s.plantillaId && isAct)
+                    ).length;
+
+                    return (
+                      <div
+                        key={tpl.id}
+                        className={`p-3.5 rounded-sm border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          isAct
+                            ? 'bg-[#07120d] border-[#00FF85]/50'
+                            : 'bg-[#111111] border-[#262626]'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold text-white">{tpl.nombre}</span>
+                            {isAct ? (
+                              <span className="px-2 py-0.5 bg-[#00FF85] text-black font-mono text-[10px] font-bold uppercase rounded-xs">
+                                Activa
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 bg-[#1a1a1a] text-[#888888] border border-[#333333] font-mono text-[10px] uppercase rounded-xs">
+                                Inactiva
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-mono text-[#999999]">
+                            {tpl.campos?.length || 0} preguntas configuradas
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <div className="px-3 py-1.5 bg-[#161616] border border-[#2e2e2e] rounded-sm text-right">
+                            <span className="block text-[10px] font-mono uppercase text-[#888888]">
+                              Encuestas realizadas
+                            </span>
+                            <span className="text-base font-mono font-bold text-[#00FF85]">
+                              {usageCount}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              <span className="px-2 py-0.5 bg-[#003820] border border-[#00FF85]/50 text-[#00FF85] font-mono text-[9px] uppercase font-bold rounded-xs">
-                Obligatorio en App Android
-              </span>
             </div>
-
-            <div className="space-y-1.5">
-              <label className="block font-mono text-[10px] uppercase text-[#a3d9bf]">
-                Título de la Cláusula Legal
-              </label>
-              <input
-                type="text"
-                value={draft.habeasData.titulo}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    habeasData: { ...prev.habeasData, titulo: e.target.value },
-                  }))
-                }
-                className="w-full bg-[#0d1813] text-white text-xs p-2 border border-[#1f4d38] focus:border-[#00FF85] rounded-sm outline-none font-sans"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="block font-mono text-[10px] uppercase text-[#a3d9bf]">
-                Texto Legal de Autorización de Tratamiento de Datos Personales *
-              </label>
-              <textarea
-                rows={4}
-                value={draft.clausula_habeas_data ?? draft.habeasData.textoLegal}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setDraft((prev) => ({
-                    ...prev,
-                    clausula_habeas_data: val,
-                    habeasData: { ...prev.habeasData, textoLegal: val },
-                  }));
-                }}
-                className="w-full bg-[#0d1813] text-[#e5f5ec] text-xs p-2.5 border border-[#1f4d38] focus:border-[#00FF85] rounded-sm outline-none font-sans leading-relaxed"
-              />
-            </div>
-
-            {/* Vista previa del checkbox obligatorio en la app móvil Android */}
-            <div className="p-3 bg-black/60 border border-[#1f4d38] rounded-sm flex items-start gap-2.5">
-              <CheckSquare className="w-4 h-4 text-[#00FF85] shrink-0 mt-0.5" />
-              <div className="text-[11px] font-mono text-[#cccccc] leading-relaxed">
-                <strong className="text-white">Validación bloqueante en App Móvil Android:</strong>{' '}
-                El encuestador deberá marcar obligatoriamente la casilla{' '}
-                <span className="text-[#00FF85]">
-                  &quot;El ciudadano leyó y autorizó el tratamiento de sus datos personales (Ley 1581 de 2012)&quot;
-                </span>{' '}
-                antes de poder guardar o sincronizar cualquier registro hacia la nube.
-              </div>
-            </div>
-          </div>
+          )}
 
           {validationError && (
             <div className="p-3 bg-red-950/40 border border-red-500 text-red-200 font-mono text-xs rounded-sm flex items-start gap-2">
@@ -914,6 +976,85 @@ export const VotalityFormEditorModal: React.FC<VotalityFormEditorModalProps> = (
           </button>
         </div>
       </div>
+
+      {/* Modal informativo (i): Cláusula Habeas Data - Ley 1581 de 2012 */}
+      {showHabeasInfoModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="w-full max-w-xl bg-[#07120d] border border-[#00FF85]/50 rounded-sm shadow-[0_0_50px_rgba(0,255,133,0.18)] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1f4d38]">
+              <div className="font-mono text-xs uppercase tracking-wider text-[#00FF85] font-bold flex items-center gap-2">
+                <Scale className="w-4 h-4" />
+                <span>Cláusula Obligatoria de Protección de Datos (Ley 1581 de 2012)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHabeasInfoModal(false)}
+                className="p-1 text-[#888888] hover:text-white rounded-sm cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block font-mono text-[10px] uppercase text-[#a3d9bf]">
+                Título de la Cláusula Legal
+              </label>
+              <input
+                type="text"
+                value={draft.habeasData.titulo}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    habeasData: { ...prev.habeasData, titulo: e.target.value },
+                  }))
+                }
+                className="w-full bg-[#0d1813] text-white text-xs p-2 border border-[#1f4d38] focus:border-[#00FF85] rounded-sm outline-none font-sans"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block font-mono text-[10px] uppercase text-[#a3d9bf]">
+                Texto Legal de Autorización de Tratamiento de Datos Personales *
+              </label>
+              <textarea
+                rows={4}
+                value={draft.clausula_habeas_data ?? draft.habeasData.textoLegal}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDraft((prev) => ({
+                    ...prev,
+                    clausula_habeas_data: val,
+                    habeasData: { ...prev.habeasData, textoLegal: val },
+                  }));
+                }}
+                className="w-full bg-[#0d1813] text-[#e5f5ec] text-xs p-2.5 border border-[#1f4d38] focus:border-[#00FF85] rounded-sm outline-none font-sans leading-relaxed"
+              />
+            </div>
+
+            <div className="p-3 bg-black/60 border border-[#1f4d38] rounded-sm flex items-start gap-2.5">
+              <CheckSquare className="w-4 h-4 text-[#00FF85] shrink-0 mt-0.5" />
+              <div className="text-[11px] font-mono text-[#cccccc] leading-relaxed">
+                <strong className="text-white">Validación bloqueante en App Móvil Android:</strong>{' '}
+                El encuestador deberá marcar obligatoriamente la casilla{' '}
+                <span className="text-[#00FF85]">
+                  &quot;El ciudadano leyó y autorizó el tratamiento de sus datos personales (Ley 1581 de 2012)&quot;
+                </span>{' '}
+                antes de poder guardar o sincronizar cualquier registro hacia la nube.
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-[#1f4d38]">
+              <button
+                type="button"
+                onClick={() => setShowHabeasInfoModal(false)}
+                className="px-4 py-2 bg-[#00FF85] text-black hover:bg-[#33ff9e] font-mono text-xs font-bold uppercase rounded-sm cursor-pointer"
+              >
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

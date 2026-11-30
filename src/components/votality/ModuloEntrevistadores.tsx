@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  generarInvitacion,
   obtenerEquipoCampana,
   eliminarEntrevistadorCampana,
   obtenerBaseOriginParaCompartir,
@@ -9,6 +10,7 @@ import {
 
 export interface ModuloEntrevistadoresProps {
   campanaId?: string;
+  sessionToken?: string;
   tipoPlan?: string;
   limiteCupos?: number;
   onSyncInterviewers?: (activos: EntrevistadorActivo[]) => void;
@@ -16,11 +18,11 @@ export interface ModuloEntrevistadoresProps {
 }
 
 export const ModuloEntrevistadores: React.FC<ModuloEntrevistadoresProps> = ({
-  campanaId = 'camp-default',
+  campanaId,
+  sessionToken,
   tipoPlan = 'Campaña Comunal',
   limiteCupos = 15,
   onSyncInterviewers,
-  onNavigateToJoin,
 }) => {
   const [entrevistadores, setEntrevistadores] = useState<EntrevistadorActivo[]>([]);
   const [enlacesEnEspera, setEnlacesEnEspera] = useState<EnlaceEnEspera[]>([]);
@@ -28,74 +30,36 @@ export const ModuloEntrevistadores: React.FC<ModuloEntrevistadoresProps> = ({
   const [cargando, setCargando] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Consultar lista actual (activos y pendientes)
-  const cargarEquipo = async () => {
-    const baseOrigin = obtenerBaseOriginParaCompartir();
-    try {
-      const res = await fetch(`/api/v1/campana/${campanaId}/entrevistadores/`);
-      if (res.ok) {
-        const data = await res.json();
-        const acts: EntrevistadorActivo[] = data.activos || [];
-        const espRaw: EnlaceEnEspera[] = data.en_espera || [];
-        const tokensUsados = new Set(data.tokens_usados || []);
-        const esp: EnlaceEnEspera[] = espRaw.map((item) => {
-          let u = item.url_invitacion;
-          if (!u || u.includes('localhost') || u.includes('127.0.0.1')) {
-            u = `${baseOrigin}/unirse/${item.token}`;
-          }
-          return { ...item, url_invitacion: u };
-        });
-        setEntrevistadores(acts);
-        // Preservar invitaciones locales pendientes que aún no están en el backend o en la lista de activos,
-        // y descartar de inmediato cualquier enlace cuyo token ya haya sido utilizado
-        setEnlacesEnEspera((prev) => {
-          const serverTokens = new Set(esp.map((s) => s.token));
-          const localOnly = prev.filter(
-            (p) =>
-              !tokensUsados.has(p.token) &&
-              !serverTokens.has(p.token) &&
-              !acts.some((a) => a.id === p.id)
-          );
-          return [...localOnly, ...esp];
-        });
-        if (onSyncInterviewers) {
-          onSyncInterviewers(acts);
-        }
-        return;
-      }
-    } catch {
-      // Continuar a fallback robusto
-    }
+  const syncRef = useRef(onSyncInterviewers);
+  syncRef.current = onSyncInterviewers;
+  const teamRequest = useRef(0);
 
+  const cargarEquipo = useCallback(async () => {
+    const requestId = ++teamRequest.current;
     try {
-      const fallback = await obtenerEquipoCampana(campanaId);
-      const fallbackEsp: EnlaceEnEspera[] = fallback.en_espera.map((item) => {
-        let u = item.url_invitacion;
-        if (!u || u.includes('localhost') || u.includes('127.0.0.1')) {
-          u = `${baseOrigin}/unirse/${item.token}`;
-        }
-        return { ...item, url_invitacion: u };
-      });
-      setEntrevistadores(fallback.activos);
-      setEnlacesEnEspera((prev) => {
-        const fallbackTokens = new Set(fallbackEsp.map((f) => f.token));
-        const localOnly = prev.filter((p) => !fallbackTokens.has(p.token));
-        return [...localOnly, ...fallbackEsp];
-      });
-      if (onSyncInterviewers) {
-        onSyncInterviewers(fallback.activos);
+      const team = await obtenerEquipoCampana(campanaId, sessionToken);
+      if (requestId !== teamRequest.current) return;
+      setEntrevistadores(team.activos);
+      setEnlacesEnEspera(team.en_espera.map((item) => ({
+        ...item,
+        url_invitacion: obtenerBaseOriginParaCompartir() + '/unirse/' + encodeURIComponent(item.token),
+      })));
+      syncRef.current?.(team.activos);
+    } catch (error) {
+      if (requestId === teamRequest.current) {
+        setErrorMessage(error instanceof Error ? error.message : 'No se pudo cargar el equipo.');
       }
-    } catch (err) {
-      console.error('Error al cargar equipo:', err);
     }
-  };
+  }, [campanaId, sessionToken]);
 
   useEffect(() => {
-    cargarEquipo();
-    // Sondeo periódico cada 4 segundos para actualizar automáticamente cuando el entrevistador ingrese
-    const intervalo = setInterval(cargarEquipo, 4000);
-    return () => clearInterval(intervalo);
-  }, [campanaId]);
+    void cargarEquipo();
+    const interval = setInterval(cargarEquipo, 4000);
+    return () => {
+      clearInterval(interval);
+      teamRequest.current++;
+    };
+  }, [cargarEquipo]);
 
   // Portapapeles con fallback seguro (execCommand si clipboard API falla)
   const copiarFallback = (text: string) => {
@@ -143,104 +107,31 @@ export const ModuloEntrevistadores: React.FC<ModuloEntrevistadoresProps> = ({
     handleCopiar(id, url);
   };
 
-  // 1. Generador de Enlace Directo e Inmediato (Sin bloqueo de red)
   const handleGenerarEnlaceDirecto = async () => {
-    if (totalOcupados >= limiteCupos) {
-      setErrorMessage(`Límite alcanzado. Tu plan ${tipoPlan} permite un máximo de ${limiteCupos} encuestadores.`);
-      return;
-    }
+    if (cargando) return;
+    setCargando(true);
     setErrorMessage(null);
-
-    // 1. Crear token único inmediato en frontend
-    const tokenLocal = 'vot_' + Math.random().toString(36).substring(2, 11) + Date.now().toString(36);
-
-    // Detectar si estamos en localhost y reemplazar por la IP local si está definida,
-    // o asegurar protocolo explícito:
-    let baseOrigin = window.location.origin;
-    const localIp = (import.meta as any).env?.VITE_LOCAL_IP || '192.168.1.6:3000';
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      const protocol = window.location.protocol || 'http:';
-      const ipHost = localIp.startsWith('http') ? localIp : `${protocol}//${localIp}`;
-      baseOrigin = ipHost.replace(/\/+$/, '');
-    }
-
-    const urlParaCompartir = `${baseOrigin}/unirse/${tokenLocal}`;
-    const urlLocal = urlParaCompartir;
-    const idTemporal = Date.now().toString();
-
-    const nuevaInvitacion: EnlaceEnEspera = {
-      id: idTemporal,
-      token: tokenLocal,
-      url_invitacion: urlParaCompartir,
-      enlace: `/unirse/${tokenLocal}`,
-      creada_el: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      estado: 'en_espera',
-    };
-
-    // 2. Insertar inmediatamente en pantalla (no esperar respuesta de red)
-    setEnlacesEnEspera((prev) => [nuevaInvitacion, ...prev]);
-
-    // Copiar automáticamente al portapapeles de inmediato para máxima rapidez
-    handleCopiar(idTemporal, urlParaCompartir);
-
-    // Guardar en localStorage para que el servicio de invitaciones lo conozca
     try {
-      const raw = localStorage.getItem('votality_invitaciones_history_v2');
-      const items = raw ? JSON.parse(raw) : [];
-      items.unshift({
-        id: idTemporal,
-        token: tokenLocal,
-        enlace: `/unirse/${tokenLocal}`,
-        creada_el: new Date().toISOString(),
-        usada: false,
-        estado: 'Pendiente',
-        nombre_encuestador: null,
-      });
-      localStorage.setItem('votality_invitaciones_history_v2', JSON.stringify(items));
-    } catch (e) {
-      // Ignorar
-    }
-
-    // 3. Notificar al backend en segundo plano (silencioso si falla)
-    try {
-      const res = await fetch('/api/v1/campana/invitar/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          campana_id: campanaId || 'campana-activa',
-          token: tokenLocal,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.url_invitacion) {
-        let finalUrl = data.url_invitacion;
-        if (finalUrl.includes('localhost') || finalUrl.includes('127.0.0.1')) {
-          finalUrl = urlParaCompartir;
-        }
-        // Actualizar con la URL oficial si el backend entregó una distinta
-        setEnlacesEnEspera((prev) =>
-          prev.map((item) =>
-            item.id === idTemporal
-              ? { ...item, url_invitacion: finalUrl, id: data.id || idTemporal }
-              : item
-          )
-        );
-      }
-    } catch (err) {
-      console.warn('Backend no respondió para guardar token, se mantiene enlace local:', err);
+      const invitation = await generarInvitacion(campanaId, sessionToken);
+      const url = obtenerBaseOriginParaCompartir() + '/unirse/' + encodeURIComponent(invitation.token);
+      await cargarEquipo();
+      handleCopiar(invitation.id, url);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'No se pudo crear el enlace.');
+    } finally {
+      setCargando(false);
     }
   };
 
-  // 3. Eliminar entrevistador
-  const handleEliminar = async (encuestadorId: string) => {
-    if (!window.confirm('¿Deseas desvincular a este entrevistador?')) return;
+  const handleEliminar = async (id: string) => {
+    if (!window.confirm('¿Deseas retirar este acceso de la campaña?')) return;
+    setErrorMessage(null);
     try {
-      await fetch(`/api/v1/campana/entrevistador/${encuestadorId}/`, { method: 'DELETE' });
-    } catch {
-      // Ignorar error de red y limpiar local
+      await eliminarEntrevistadorCampana(id, sessionToken);
+      await cargarEquipo();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'No se pudo retirar el acceso.');
     }
-    await eliminarEntrevistadorCampana(encuestadorId);
-    await cargarEquipo();
   };
 
   const totalOcupados = entrevistadores.length + enlacesEnEspera.length;

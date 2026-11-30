@@ -139,9 +139,8 @@ export const PageLoader: React.FC<PageLoaderProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-[100] bg-black flex flex-col items-center justify-center overflow-hidden transition-opacity duration-700 ease-in-out ${
-        isFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
-      }`}
+      className={`fixed inset-0 z-[100] bg-black flex flex-col items-center justify-center overflow-hidden transition-opacity duration-700 ease-in-out ${isFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
       aria-label="Cargando Votality..."
     >
       <style>{`
@@ -153,7 +152,7 @@ export const PageLoader: React.FC<PageLoaderProps> = ({
             transform: rotateY(360deg);
           }
         }
-        .animate-diamond-spin {
+        .animate-logo-spin {
           display: inline-flex;
           align-items: center;
           justify-content: center;
@@ -173,20 +172,19 @@ export const PageLoader: React.FC<PageLoaderProps> = ({
       />
 
       {/* Center Logo: Spinning Solid White Diamond + Votality with white glow */}
-      <div 
+      <div
         className="relative z-10 flex items-center justify-center gap-4 sm:gap-6 md:gap-7 select-none px-4"
         style={{
           filter: 'drop-shadow(0 0 18px rgba(255,255,255,0.9)) drop-shadow(0 0 42px rgba(255,255,255,0.55)) drop-shadow(0 0 85px rgba(255,255,255,0.22))'
         }}
       >
         {/* Solid White Diamond spinning on its own axis */}
-        <div className="relative flex items-center justify-center shrink-0 animate-diamond-spin">
-          <svg
-            viewBox="0 0 100 100"
-            className="w-10 h-10 sm:w-14 sm:h-14 md:w-18 md:h-18 lg:w-20 lg:h-20 text-white fill-white"
-          >
-            <polygon points="50,6 94,50 50,94 6,50" />
-          </svg>
+        <div className="relative flex items-center justify-center shrink-0 animate-logo-spin">
+          <img
+            src="/assets/images/isotipo.png"
+            alt=""
+            className="h-14 w-auto object-contain mix-blend-screen sm:h-16 md:h-20 lg:h-24"
+          />
         </div>
 
         {/* Votality Typography */}

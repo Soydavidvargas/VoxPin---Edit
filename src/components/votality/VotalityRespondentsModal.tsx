@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -33,8 +33,8 @@ interface VotalityRespondentsModalProps {
   adminEmail?: string;
   onClose: () => void;
   onLocateOnMap?: (record: SurveyRecord) => void;
-  onUpdateRecord?: (record: SurveyRecord) => void;
-  onDeleteRecord?: (id: string) => void;
+  onUpdateRecord?: (record: SurveyRecord) => Promise<SurveyRecord>;
+  onDeleteRecord?: (id: string) => Promise<void>;
 }
 
 export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> = ({
@@ -49,6 +49,24 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRecord, setSelectedRecord] = useState<SurveyRecord | null>(null);
+  const [isMutating, setIsMutating] = useState(false);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const mutationRef = useRef(false);
+
+  const runMutation = async (action: () => Promise<void>, fallbackMessage: string) => {
+    if (mutationRef.current) return;
+    mutationRef.current = true;
+    setIsMutating(true);
+    setMutationError(null);
+    try {
+      await action();
+    } catch (error) {
+      setMutationError(error instanceof Error ? error.message : fallbackMessage);
+    } finally {
+      mutationRef.current = false;
+      setIsMutating(false);
+    }
+  };
 
   // Columnas dinámicas personalizadas de la plantilla activa (excluyendo los 3 nativos)
   const dynamicCustomColumns = formFields.filter(
@@ -128,6 +146,7 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
 
   // Manejador del temporizador de 5 segundos para desbloquear el botón de eliminar
   useEffect(() => {
+    setMutationError(null);
     let timer: NodeJS.Timeout | null = null;
     if (recordToDelete) {
       setCountdown(5);
@@ -149,7 +168,7 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
   }, [recordToDelete]);
 
   // Guardar cambios de edición
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRecord || !onUpdateRecord) return;
 
@@ -171,23 +190,27 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
       },
     };
 
-    onUpdateRecord(updated);
-    setSelectedRecord(updated);
-    setIsEditing(false);
-    setEditSuccessMsg(true);
-    setTimeout(() => setEditSuccessMsg(false), 3000);
+    await runMutation(async () => {
+      const saved = await onUpdateRecord(updated);
+      setSelectedRecord((record) => record?.id === saved.id ? saved : record);
+      setIsEditing(false);
+      setEditSuccessMsg(true);
+      setTimeout(() => setEditSuccessMsg(false), 3000);
+    }, 'No se pudo actualizar la encuesta.');
   };
 
   // Confirmar eliminación
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!recordToDelete || countdown > 0 || !onDeleteRecord) return;
     const targetId = recordToDelete.id;
-    onDeleteRecord(targetId);
-    if (selectedRecord?.id === targetId) {
-      setSelectedRecord(null);
-      setIsEditing(false);
-    }
-    setRecordToDelete(null);
+    await runMutation(async () => {
+      await onDeleteRecord(targetId);
+      if (selectedRecord?.id === targetId) {
+        setSelectedRecord(null);
+        setIsEditing(false);
+      }
+      setRecordToDelete(null);
+    }, 'No se pudo eliminar la encuesta.');
   };
 
   // Alphabetical sort (A-Z) by respondent name
@@ -211,6 +234,7 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
           <div className="flex items-center gap-3">
             <button
               onClick={onClose}
+              disabled={isMutating}
               className="flex items-center gap-2 px-3 py-1.5 bg-[#111111] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#333333] hover:border-[#FFFFFF] font-mono text-xs uppercase tracking-wider rounded-sm transition-all cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -229,6 +253,10 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
             Total registros: <span className="text-[#FFFFFF] font-bold">{records.length}</span>
           </div>
         </div>
+
+        {mutationError && !recordToDelete && (
+          <p role="alert" className="px-4 py-2 text-sm text-red-300">{mutationError}</p>
+        )}
 
         {/* Filter bar by Name and Address */}
         <div className="p-3 bg-[#0a0a0a] border-b border-[#222222] flex items-center gap-3">
@@ -572,16 +600,18 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
                       <button
                         type="button"
                         onClick={() => setIsEditing(false)}
+                        disabled={isMutating}
                         className="flex-1 py-2 px-3 bg-[#111111] hover:bg-[#222222] text-[#cccccc] font-mono text-xs uppercase tracking-wider rounded-sm transition-all cursor-pointer"
                       >
                         Cancelar
                       </button>
                       <button
                         type="submit"
+                        disabled={isMutating}
                         className="flex-1 py-2 px-3 bg-[#FFFFFF] hover:bg-[#e5e5e5] text-[#000000] font-mono text-xs uppercase tracking-wider font-bold rounded-sm flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md"
                       >
                         <Check className="w-3.5 h-3.5" />
-                        <span>Guardar</span>
+                        <span>{isMutating ? 'Guardando…' : 'Guardar'}</span>
                       </button>
                     </div>
                   </form>
@@ -736,10 +766,15 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
               ⚠️ <strong>ADVERTENCIA:</strong> Esta información no se puede devolver ni recuperar una vez eliminada.
             </div>
 
+            {mutationError && (
+              <p role="alert" className="text-xs text-red-300">{mutationError}</p>
+            )}
+
             <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#222222]">
               <button
                 type="button"
                 onClick={() => setRecordToDelete(null)}
+                disabled={isMutating}
                 className="px-4 py-2 bg-[#141414] hover:bg-[#222222] text-[#cccccc] font-mono text-xs uppercase tracking-wider rounded-sm transition-all cursor-pointer"
               >
                 Cancelar
@@ -747,7 +782,7 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
 
               <button
                 type="button"
-                disabled={countdown > 0}
+                disabled={countdown > 0 || isMutating}
                 onClick={handleConfirmDelete}
                 className={`px-4 py-2 font-mono text-xs uppercase tracking-wider font-bold rounded-sm flex items-center gap-2 transition-all shadow-md ${
                   countdown > 0
@@ -757,7 +792,7 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>
-                  {countdown > 0
+                  {isMutating ? 'Eliminando…' : countdown > 0
                     ? `Esperar ${countdown}s para borrar`
                     : 'Sí, Borrar Definitivamente'}
                 </span>

@@ -8,6 +8,13 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+GDAL_LIBRARY_PATH = os.getenv('GDAL_LIBRARY_PATH') or None
+GEOS_LIBRARY_PATH = os.getenv('GEOS_LIBRARY_PATH') or None
+if os.name == 'nt':
+    GIS_DLL_DIRECTORY = os.getenv('GIS_DLL_DIRECTORY')
+    if GIS_DLL_DIRECTORY:
+        GIS_DLL_DIRECTORY_HANDLE = os.add_dll_directory(GIS_DLL_DIRECTORY)
+
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'votality-sig-insecure-secret-key-change-in-production-2026')
 DEBUG = os.getenv('DEBUG', 'True') == 'True'
 ALLOWED_HOSTS = ['*']
@@ -47,6 +54,18 @@ ROOT_URLCONF = 'votality_core.urls'
 WSGI_APPLICATION = 'votality_core.wsgi.application'
 ASGI_APPLICATION = 'votality_core.asgi.application'
 
+TEMPLATES = [{
+    'BACKEND': 'django.template.backends.django.DjangoTemplates',
+    'APP_DIRS': True,
+    'OPTIONS': {
+        'context_processors': [
+            'django.template.context_processors.request',
+            'django.contrib.auth.context_processors.auth',
+            'django.contrib.messages.context_processors.messages',
+        ],
+    },
+}]
+
 AUTH_USER_MODEL = 'surveys.Usuario'
 
 # PostGIS Database Connection
@@ -74,8 +93,8 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ],
     'DEFAULT_AUTHENTICATION_CLASSES': [
+        'surveys.authentication.ActiveSessionAuthentication',
         'rest_framework.authentication.SessionAuthentication',
-        'rest_framework.authentication.TokenAuthentication',
     ],
 }
 

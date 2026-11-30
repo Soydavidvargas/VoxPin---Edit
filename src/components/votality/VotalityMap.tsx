@@ -27,6 +27,15 @@ const COLOMBIA_BOUNDS: L.LatLngBoundsLiteral = [
   [13.5, -66.8],
 ];
 
+function escapeHtml(value: unknown) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 // Indicador visual / Pin para ubicación geocodificada buscada
 const createSearchIndicatorIcon = (type: string) => {
   return L.divIcon({
@@ -398,11 +407,11 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
             ${typeBadge} GEOCODIFICADO
           </div>
           <div style="font-family: monospace; font-size: 8px; background: #222; border: 1px solid #444; color: #fff; padding: 1px 4px; border-radius: 2px;">
-            GPS INMUTABLE
+            REFERENCIA
           </div>
         </div>
         <div style="font-weight: 700; font-size: 13px; color: #fff; margin-bottom: 4px; line-height: 1.25;">
-          ${searchTarget.label}
+          ${escapeHtml(searchTarget.label)}
         </div>
         <div style="font-family: monospace; font-size: 10px; color: #888; border-top: 1px solid #333; padding-top: 4px; display: flex; justify-content: space-between;">
           <span>LAT: ${latVal.toFixed(6)}</span>
@@ -419,7 +428,7 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
       .openPopup();
 
     if (isAddressType) {
-      marker.bindTooltip('Pin Fijo: Ubicación GPS 100% Inmutable', {
+      marker.bindTooltip('Ubicación de referencia de la búsqueda', {
         permanent: true,
         direction: 'top',
         className: 'votality-drag-tooltip',
@@ -511,20 +520,20 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
               ${count > 1 ? `PIN CON ${count} ENCUESTAS ACUMULADAS` : `PIN REGISTRADO`}
             </span>
             <span style="font-family: monospace; font-size: 9px; color: #888; background: #141414; border: 1px solid #262626; padding: 2px 6px; border-radius: 2px;">
-              ${barrioPrincipal ? `BARRIO ${barrioPrincipal.toUpperCase()}` : 'PREDIO'}
+              ${barrioPrincipal ? `BARRIO ${escapeHtml(String(barrioPrincipal).toUpperCase())}` : 'PREDIO'}
             </span>
           </div>
 
           <div style="font-family: monospace; font-size: 12px; font-weight: bold; color: #ffffff; display: flex; align-items: flex-start; gap: 5px; margin-top: 4px;">
             <span style="color: #ff3366;">📍</span>
-            <span>${displayedAddress}</span>
+            <span>${escapeHtml(displayedAddress)}</span>
           </div>
 
           <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: monospace; font-size: 10px; color: #aaaaaa; margin-top: 5px; background: #0c0c0c; padding: 5px 8px; border-radius: 2px; border: 1px solid #1f1f1f;">
             <span style="color: #00FF85;">🏛️</span>
-            <span><strong>Municipio:</strong> <span style="color: #ffffff;">${muniPrincipal}</span></span>
+            <span><strong>Municipio:</strong> <span style="color: #ffffff;">${escapeHtml(muniPrincipal)}</span></span>
             <span style="color: #444444;">•</span>
-            <span><strong>Dpto:</strong> <span style="color: #ffffff;">${dptoPrincipal}</span></span>
+            <span><strong>Dpto:</strong> <span style="color: #ffffff;">${escapeHtml(dptoPrincipal)}</span></span>
           </div>
         </div>
       `;
@@ -666,10 +675,10 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
               <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1px solid #1a1a1a; padding-bottom: 6px; margin-bottom: 7px;">
                 <div style="font-weight: 700; font-size: 13px; color: #ffffff; line-height: 1.2;">
                   <span style="color: #00FF85; font-family: monospace; margin-right: 4px;">${count > 1 ? `#${i + 1}` : '👤'}</span>
-                  ${fullName}
+                  ${escapeHtml(fullName)}
                 </div>
                 <span style="font-size: 9px; font-family: monospace; color: #00FF85; background: rgba(0,255,133,0.08); border: 1px solid rgba(0,255,133,0.3); padding: 1px 5px; border-radius: 2px; white-space: nowrap;">
-                  ✓ Verificado
+                  ✓ Registrado
                 </span>
               </div>
 
@@ -679,7 +688,7 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
                   displayCedula
                     ? `<div style="display: flex; align-items: center; gap: 5px;">
                         <span>🪪</span>
-                        <span><strong>Cédula:</strong> <span style="color: #ffffff; font-weight: bold;">${displayCedula}</span></span>
+                        <span><strong>Cédula:</strong> <span style="color: #ffffff; font-weight: bold;">${escapeHtml(displayCedula)}</span></span>
                       </div>`
                     : ''
                 }
@@ -689,7 +698,7 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
                 </div>
                 <div style="display: flex; align-items: center; gap: 5px;">
                   <span>👤</span>
-                  <span><strong>Encuestador:</strong> <span style="color: #cccccc;">${rec.surveyorName}</span></span>
+                  <span><strong>Encuestador:</strong> <span style="color: #cccccc;">${escapeHtml(rec.surveyorName)}</span></span>
                 </div>
               </div>
 
@@ -711,10 +720,10 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
                           return `
                             <div style="background: #111111; border: 1px solid #1f1f1f; border-left: 2.5px solid #00FF85; border-radius: 2px; padding: 5px 8px; margin-bottom: 4px;">
                               <div style="font-family: monospace; font-size: 10px; font-weight: bold; color: #00FF85; text-transform: uppercase;">
-                                ? ${qTitle}
+                                ? ${escapeHtml(qTitle)}
                               </div>
                               <div style="font-size: 11px; font-weight: 600; color: #ffffff; margin-top: 2px;">
-                                ${formattedVal}
+                                ${escapeHtml(formattedVal)}
                               </div>
                             </div>
                           `;
@@ -729,10 +738,10 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
 
       const moveButtonHtml = `
         <div style="margin-top: 8px; border-top: 1px solid #262626; padding-top: 8px; display: flex; gap: 6px;">
-          <button id="btn-mover-pin-${firstRecord.id}" style="flex: 1; background: #f59e0b; color: #000000; font-family: monospace; font-size: 10px; font-weight: bold; text-transform: uppercase; padding: 7px 10px; border: none; border-radius: 2px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; transition: all 0.2s;">
+          <button type="button" data-pin-action="move" style="flex: 1; background: #f59e0b; color: #000000; font-family: monospace; font-size: 10px; font-weight: bold; text-transform: uppercase; padding: 7px 10px; border: none; border-radius: 2px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; transition: all 0.2s;">
             ⇄ Mover Pin
           </button>
-          <button id="btn-detalle-pin-${firstRecord.id}" style="flex: 1; background: #ffffff; color: #000000; font-family: monospace; font-size: 10px; font-weight: bold; text-transform: uppercase; padding: 7px 10px; border: none; border-radius: 2px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; transition: all 0.2s;">
+          <button type="button" data-pin-action="detail" style="flex: 1; background: #ffffff; color: #000000; font-family: monospace; font-size: 10px; font-weight: bold; text-transform: uppercase; padding: 7px 10px; border: none; border-radius: 2px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; transition: all 0.2s;">
             Ver Panel
           </button>
         </div>
@@ -747,7 +756,7 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
       });
 
       marker.on('popupopen', () => {
-        const btnMove = document.getElementById(`btn-mover-pin-${firstRecord.id}`);
+        const btnMove = popupContent.querySelector<HTMLButtonElement>('[data-pin-action="move"]');
         if (btnMove) {
           btnMove.onclick = () => {
             marker.closePopup();
@@ -757,7 +766,7 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
           };
         }
 
-        const btnDetail = document.getElementById(`btn-detalle-pin-${firstRecord.id}`);
+        const btnDetail = popupContent.querySelector<HTMLButtonElement>('[data-pin-action="detail"]');
         if (btnDetail) {
           btnDetail.onclick = () => {
             marker.closePopup();

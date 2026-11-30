@@ -12,22 +12,22 @@ import logging
 import re
 import unicodedata
 import uuid
+from collections.abc import Mapping
 from django.utils import timezone
 from django.conf import settings
 from django.core.mail import send_mail
 from rest_framework import status, views, permissions
+from rest_framework.exceptions import APIException, AuthenticationFailed
 from rest_framework.response import Response
 from django.contrib.gis.geos import Point
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.db import transaction
 
 from .models import (
-    SurveyRecord,
-    Campaign,
     VotalityUser,
     UserRole,
     CensusSector,
-    PlanTier,
     Departamento,
     Municipio,
     DireccionReferencia,
@@ -46,11 +46,15 @@ from .models import (
     PlantillaEncuesta,
     CAMPOS_NATIVOS_BASE,
     DEFAULT_HABEAS_DATA_LEY_1581,
-    enmascarar_dato_sensible,
     normalizar_campos_plantilla,
 )
 from .serializers import PlantillaSerializer
-from .kafka_streaming import get_kafka_producer, KAFKA_TOPIC_PINES
+from .survey_lifecycle import (
+    campanas_disponibles,
+    registrar_encuesta,
+    resolver_campana,
+    serializar_encuesta,
+)
 from .address_parser import (
     parse_colombian_address,
     calculate_metric_coordinates,
@@ -66,242 +70,66 @@ class IsAdminOrCampaignOwner(permissions.BasePermission):
     Permite acceso solo al administrador o dueño de la campaña.
     """
     def has_permission(self, request, view):
-        return request.user.is_authenticated and request.user.role in [UserRole.ADMIN, UserRole.FREE]
+        return request.user.is_authenticated and (
+            request.user.es_superadmin or request.user.es_admin_campana
+        )
 
 
 class SingleSessionEnforcedView(views.APIView):
-    """
-    Regla 4.3: Control de Sesión Única y Revocación.
-    Rechaza solicitudes si el token de sesión no coincide con el active_session_token en DB.
-    """
+    """Rechaza una sesión revocada antes de ejecutar cualquier operación."""
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         if request.user.is_authenticated:
-            session_token = request.headers.get('X-Session-Token')
+            session_token = request.auth or request.headers.get('X-Session-Token')
             if not session_token or session_token != request.user.active_session_token:
-                logger.warning(f"Sesión concurrente o revocada detectada para el usuario {request.user.id}")
-                return Response(
-                    {"detail": "Sesión inválida o revocada. Inicie sesión nuevamente."},
-                    status=status.HTTP_401_UNAUTHORIZED
-                )
+                raise AuthenticationFailed("Sesión inválida o revocada. Inicie sesión nuevamente.")
 
 
 class SurveyCreateAPIView(SingleSessionEnforcedView):
-    """
-    GET: Mapa Único Maestro por API — devuelve únicamente los pines vinculados a `campana_id`
-         aplicando censura automática a los campos sensibles marcados en la plantilla activa.
-    POST: Ingesta de nueva encuesta georreferenciada (desde App Móvil Android).
-    """
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, *args, **kwargs):
-        campana_id = (
-            request.GET.get('campana_id')
-            or request.GET.get('campaignId')
-            or request.headers.get('X-Campaign-Id')
-        )
-        if not campana_id and hasattr(request.user, 'campana_administrada'):
-            campana_id = str(request.user.campana_administrada.id)
+        campana = resolver_campana(request)
+        if not campana:
+            return Response({"success": True, "campana_id": None, "total": 0, "results": []})
 
-        if not campana_id:
-            return Response(
-                {"success": True, "campana_id": None, "results": []},
-                status=status.HTTP_200_OK
-            )
-
-        qs = Encuesta.objects.filter(campana_id=campana_id).select_related('encuestador', 'campana', 'plantilla').order_by('-creado_el')
-        plantilla_activa = Plantilla.objects.filter(campana_id=campana_id, activa=True).first()
-
-        results = []
-        for enc in qs:
-            plantilla_ref = enc.plantilla or plantilla_activa
-            censurados = plantilla_ref.campos_censurados() if plantilla_ref else {'cedula'}
-
-            answers = dict(enc.respuestas_personalizadas or {})
-            for key in list(answers.keys()):
-                if key.lower() in censurados:
-                    answers[key] = enmascarar_dato_sensible(answers[key], key)
-
-            cedula_val = enc.cedula or answers.get('cedula', '')
-            if 'cedula' in censurados and cedula_val:
-                cedula_val = enmascarar_dato_sensible(cedula_val, 'cedula')
-
-            direccion_val = enc.direccion
-            if 'direccion' in censurados and direccion_val:
-                direccion_val = enmascarar_dato_sensible(direccion_val, 'direccion')
-
-            results.append({
-                "id": str(enc.id),
-                "campaignId": str(enc.campana_id),
-                "plantillaId": str(plantilla_ref.id) if plantilla_ref else None,
-                "name": enmascarar_dato_sensible(enc.nombre_completo, 'nombre') if 'nombre' in censurados else enc.nombre_completo,
-                "cedula": cedula_val,
-                "address": direccion_val,
-                "lat": enc.coordenadas.y if enc.coordenadas else 0.0,
-                "lng": enc.coordenadas.x if enc.coordenadas else 0.0,
-                "answers": answers,
-                "habeasDataAceptado": enc.habeas_data_aceptado,
-                "surveyorId": str(enc.encuestador_id) if enc.encuestador_id else "",
-                "surveyorName": (enc.encuestador.get_full_name() or enc.encuestador.username) if enc.encuestador else "Encuestador Android",
-                "createdAt": enc.creado_el.isoformat(),
-            })
-
-        return Response(
-            {"success": True, "campana_id": str(campana_id), "total": len(results), "results": results},
-            status=status.HTTP_200_OK
-        )
+        encuestas = Encuesta.objects.filter(campana=campana).select_related(
+            'encuestador', 'plantilla'
+        ).order_by('-creado_el')
+        if request.user.es_encuestador:
+            encuestas = encuestas.filter(encuestador=request.user)
+        plantilla_activa = Plantilla.objects.filter(campana=campana, activa=True).first()
+        results = [serializar_encuesta(encuesta, plantilla_activa) for encuesta in encuestas]
+        return Response({
+            "success": True,
+            "campana_id": str(campana.pk),
+            "total": len(results),
+            "results": results,
+        })
 
     def post(self, request, *args, **kwargs):
-        data = request.data
-        campaign_id = data.get('campaign_id') or data.get('campana_id') or data.get('campaignId')
-        campaign = Campaign.objects.filter(id=campaign_id).first()
-        if not campaign:
-            campana_legacy = Campana.objects.filter(id=campaign_id).first()
-            if campana_legacy:
-                campaign, _ = Campaign.objects.get_or_create(
-                    id=campaign_id,
-                    defaults={'name': campana_legacy.nombre, 'owner': request.user if request.user.is_authenticated else None}
-                )
-            else:
-                campaign = get_object_or_404(Campaign, id=campaign_id)
+        campana = resolver_campana(request)
+        if not campana:
+            return Response({"detail": "No hay campaña activa para registrar la encuesta."}, status=404)
 
-        # Regla: encuestador debe pertenecer a la campaña
-        if request.user.is_authenticated and request.user.role == UserRole.ENCUESTADOR and request.user.assigned_campaign_id != campaign.id:
-            return Response(
-                {"detail": "No estás autorizado para enviar encuestas a esta campaña."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        # Extracción y validación de coordenadas WGS84
-        try:
-            latitude = float(data.get('latitude', data.get('lat', 0)))
-            longitude = float(data.get('longitude', data.get('lng', 0)))
-            # PostGIS Point espera (x=longitud, y=latitud)
-            location_point = Point(longitude, latitude, srid=4326)
-        except (TypeError, ValueError):
-            return Response(
-                {"detail": "Coordenadas inválidas. Se requiere latitude y longitude numéricas."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Validación estricta territorial: Solo dentro de Colombia
-        from .models import COLOMBIA_BBOX
-        if not (COLOMBIA_BBOX['min_lat'] <= latitude <= COLOMBIA_BBOX['max_lat']) or \
-           not (COLOMBIA_BBOX['min_lon'] <= longitude <= COLOMBIA_BBOX['max_lon']):
-            return Response(
-                {"detail": "El punto geográfico debe pertenecer al territorio colombiano."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Regla 4.1: Unicidad de Pin en PostGIS
-        if SurveyRecord.objects.filter(campaign=campaign, location=location_point).exists():
-            return Response(
-                {"detail": "Conflicto espacial: Ya existe una encuesta registrada en este punto geográfico para la campaña."},
-                status=status.HTTP_409_CONFLICT
-            )
-
-        respondent_name = str(data.get('respondent_name') or data.get('name') or '').strip()
-        residential_address = str(data.get('residential_address') or data.get('address') or data.get('direccion') or '').strip()
-        answers_payload = data.get('answers', {})
-        cedula_val = str(data.get('cedula') or answers_payload.get('cedula') or '').strip()
-        habeas_ok = bool(data.get('habeas_data_aceptado') or data.get('habeasDataAceptado') or True)
-        plantilla_id = data.get('plantilla_id') or data.get('plantillaId')
-
-        if not respondent_name or not residential_address:
-            return Response(
-                {"detail": "Los campos 'Nombre' y 'Dirección' son obligatorios."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        census_sector_id = data.get('census_sector_id')
-        census_sector = CensusSector.objects.filter(id=census_sector_id).first()
-
-        try:
-            with transaction.atomic():
-                survey = SurveyRecord.objects.create(
-                    campaign=campaign,
-                    census_sector=census_sector,
-                    surveyor=request.user if request.user.is_authenticated else None,
-                    respondent_name=respondent_name,
-                    residential_address=residential_address,
-                    location=location_point,
-                    answers=answers_payload,
-                )
-
-                campana_obj = Campana.objects.filter(id=campaign_id).first()
-                if campana_obj:
-                    plantilla_obj = (
-                        Plantilla.objects.filter(id=plantilla_id).first()
-                        if plantilla_id
-                        else Plantilla.objects.filter(campana=campana_obj, activa=True).first()
-                    )
-                    Encuesta.objects.create(
-                        campana=campana_obj,
-                        encuestador=request.user if request.user.is_authenticated else None,
-                        plantilla=plantilla_obj,
-                        nombre_completo=respondent_name,
-                        cedula=cedula_val,
-                        direccion=residential_address,
-                        coordenadas=location_point,
-                        respuestas_personalizadas=answers_payload,
-                        habeas_data_aceptado=habeas_ok,
-                        plan_origen='web_admin_cloud',
-                    )
-
-                # Regla 4.4: Streaming con Kafka
-                event_payload = {
-                    "event_type": "PIN_CREATED",
-                    "pin_id": str(survey.id),
-                    "campaign_id": str(campaign.id),
-                    "name": survey.respondent_name,
-                    "address": survey.residential_address,
-                    "latitude": latitude,
-                    "longitude": longitude,
-                    "answers": survey.answers,
-                    "surveyor_id": str(request.user.id),
-                    "surveyor_name": request.user.get_full_name() or request.user.username,
-                    "census_sector": census_sector.name if census_sector else "Sector no asignado",
-                    "timestamp": survey.created_at.isoformat(),
-                }
-
-                # Publicar a Kafka
-                producer = get_kafka_producer()
-                producer.send(
-                    KAFKA_TOPIC_PINES,
-                    key=str(campaign.id).encode('utf-8'),
-                    value=event_payload
-                )
-
-        except Exception as e:
-            logger.error(f"Error al guardar encuesta o publicar en Kafka: {str(e)}")
-            return Response(
-                {"detail": f"Error al procesar registro: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-        return Response(
-            {
-                "id": str(survey.id),
-                "status": "CREATED_AND_STREAMED",
-                "message": "Pin georreferenciado registrado e irradiado vía Kafka.",
-                "pin": event_payload
-            },
-            status=status.HTTP_201_CREATED
-        )
+        origen = 'android' if request.user.es_encuestador else 'web_admin_cloud'
+        pin = registrar_encuesta(campana, request.user, request.data, origen)
+        return Response({
+            "success": True,
+            "id": pin['id'],
+            "status": "CREATED",
+            "message": "Pin georreferenciado registrado.",
+            "data": pin,
+            "pin": pin,
+        }, status=status.HTTP_201_CREATED)
 
     def put(self, request, *args, **kwargs):
-        """Regla 4.2: Inmutabilidad Post-Guardado"""
         return Response(
-            {"detail": "Operación denegada. Los registros de encuesta son inmutables tras su guardado."},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED
+            {"detail": "Los registros de encuesta son inmutables tras su guardado."},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
         )
 
-    def patch(self, request, *args, **kwargs):
-        """Regla 4.2: Inmutabilidad Post-Guardado"""
-        return Response(
-            {"detail": "Operación denegada. Modificaciones no permitidas por auditoría electoral."},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED
-        )
+    patch = put
 
 
 class InterviewerDeleteAPIView(SingleSessionEnforcedView):
@@ -317,10 +145,10 @@ class InterviewerDeleteAPIView(SingleSessionEnforcedView):
 
     def delete(self, request, interviewer_id, *args, **kwargs):
         admin_user = request.user
-        interviewer = get_object_or_404(VotalityUser, id=interviewer_id, role=UserRole.ENCUESTADOR)
+        interviewer = get_object_or_404(VotalityUser, id=interviewer_id, rol=UserRole.ENCUESTADOR)
 
         campaign = interviewer.assigned_campaign
-        if not campaign or campaign.owner != admin_user:
+        if not campaign or (campaign.administrador_id != admin_user.pk and not admin_user.es_superadmin):
             return Response(
                 {"detail": "No tienes privilegios administrativos sobre este encuestador."},
                 status=status.HTTP_403_FORBIDDEN
@@ -328,17 +156,14 @@ class InterviewerDeleteAPIView(SingleSessionEnforcedView):
 
         with transaction.atomic():
             # 1. Revocar token y sesión de inmediato
-            revoked_token = interviewer.active_session_token
-            interviewer.revoke_active_session()
-
-            # 2. Desvincular de la campaña para liberar el cupo en el contador
-            interviewer.assigned_campaign = None
-            interviewer.is_active = False
-            interviewer.save(update_fields=['assigned_campaign', 'is_active', 'active_session_token'])
+            interviewer.asignaciones.filter(campana=campaign, activo=True).update(activo=False)
+            interviewer.active_session_token = None
+            interviewer.is_active = interviewer.asignaciones.filter(activo=True).exists()
+            interviewer.save(update_fields=['is_active', 'active_session_token'])
 
         logger.info(
-            f"Encuestador {interviewer.id} dado de baja por Admin {admin_user.id}. "
-            f"Token revocado: {revoked_token}. Cupo liberado en campaña {campaign.id}."
+            "Encuestador %s dado de baja por %s en campaña %s.",
+            interviewer.pk, admin_user.pk, campaign.pk,
         )
 
         return Response(
@@ -346,8 +171,8 @@ class InterviewerDeleteAPIView(SingleSessionEnforcedView):
                 "status": "REVOKED_AND_DELETED",
                 "interviewer_id": str(interviewer.id),
                 "message": "Encuestador eliminado. Sesión y credenciales revocadas al instante. Cupo liberado.",
-                "remaining_interviewers": campaign.current_interviewers_count,
-                "max_interviewers": campaign.max_interviewers,
+                "remaining_interviewers": campaign.total_encuestadores_activos,
+                "max_interviewers": campaign.limite_encuestadores,
             },
             status=status.HTTP_200_OK
         )
@@ -358,18 +183,15 @@ class CensusCoverageAPIView(SingleSessionEnforcedView):
     GET: Panel Analítico de Cobertura Poblacional.
     Calcula: Tasa de cobertura = (Total encuestas sector / Población total censo) * 100
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsAdminOrCampaignOwner]
 
     def get(self, request, sector_id, *args, **kwargs):
-        # Bloqueado en Plan Free y para encuestadores
-        if request.user.role == UserRole.FREE:
-            return Response(
-                {"detail": "Acceso restringido. La analítica demográfica requiere Plan por Campaña."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
         sector = get_object_or_404(CensusSector, id=sector_id)
-        total_surveys = SurveyRecord.objects.filter(census_sector=sector).count()
+        campanas = campanas_disponibles(request.user, solo_administradas=True)
+        total_surveys = Encuesta.objects.filter(
+            campana__in=campanas,
+            coordenadas__intersects=sector.boundary,
+        ).count() if sector.boundary else 0
 
         # Fórmula exacta
         coverage_rate = (total_surveys / sector.total_population) * 100 if sector.total_population > 0 else 0.0
@@ -987,7 +809,7 @@ class CampanaUnirseAPIView(views.APIView):
 
         with transaction.atomic():
             try:
-                invitacion = InvitacionEncuestador.objects.select_for_update().select_related(
+                invitacion = InvitacionEncuestador.objects.select_for_update(of=('self', 'campana')).select_related(
                     'campana', 'campana__tipo_plan'
                 ).get(token=token)
             except InvitacionEncuestador.DoesNotExist:
@@ -996,7 +818,7 @@ class CampanaUnirseAPIView(views.APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            if invitacion.usada:
+            if invitacion.usada or not invitacion.campana.activa:
                 return Response(
                     {"error": "Este enlace de invitación ya ha sido utilizado o es inválido.", "mensaje": "Este enlace de invitación ya ha sido utilizado o es inválido."},
                     status=status.HTTP_400_BAD_REQUEST
@@ -1015,7 +837,7 @@ class CampanaUnirseAPIView(views.APIView):
             unique_username = f"{username_base}_{uuid.uuid4().hex[:6]}"
             session_token = f"tok_live_{uuid.uuid4().hex}"
 
-            nuevo_encuestador = Usuario.objects.create(
+            nuevo_encuestador = Usuario.objects.create_user(
                 username=unique_username,
                 first_name=str(nombre_completo).strip(),
                 rol='ENCUESTADOR',
@@ -1080,22 +902,16 @@ class InvitacionCompletarAPIView(CampanaUnirseAPIView):
         return super().post(request, *args, **kwargs)
 
 
-class InvitacionCampanaAPIView(views.APIView):
+class InvitacionCampanaAPIView(SingleSessionEnforcedView):
     """
     Panel del Administrador de Campaña:
     - POST: Generar un enlace de invitación único (nuevo token cada vez).
     - GET: Listar historial de invitaciones (Token, Fecha, Estado: Pendiente o Completado por [Nombre]).
     """
-    permission_classes = [permissions.AllowAny]  # Permite pruebas y auth si está presente
+    permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, campana_id=None, *args, **kwargs):
-        campana = None
-        if campana_id:
-            campana = get_object_or_404(Campana, id=campana_id)
-        elif request.user.is_authenticated and hasattr(request.user, 'campana_administrada'):
-            campana = request.user.campana_administrada
-        else:
-            campana = Campana.objects.filter(activa=True).first()
+        campana = resolver_campana(request, solo_administradas=True, campana_id=campana_id)
 
         if not campana:
             return Response([], status=status.HTTP_200_OK)
@@ -1127,150 +943,61 @@ class InvitacionCampanaAPIView(views.APIView):
         }, status=status.HTTP_200_OK)
 
     def post(self, request, campana_id=None, *args, **kwargs):
-        campana = None
-        if campana_id:
-            campana = get_object_or_404(Campana, id=campana_id)
-        elif request.user.is_authenticated and hasattr(request.user, 'campana_administrada'):
-            campana = request.user.campana_administrada
-        else:
-            campana = Campana.objects.filter(activa=True).first()
+        campana = resolver_campana(request, solo_administradas=True, campana_id=campana_id)
 
         if not campana:
             return Response({"error": "Campaña no encontrada."}, status=status.HTTP_404_NOT_FOUND)
 
-        encuestadores_actuales = campana.encuestadores.filter(activo=True).count()
-        limite = campana.tipo_plan.limite_encuestadores if campana.tipo_plan else 15
+        with transaction.atomic():
+            campana = Campana.objects.select_for_update().get(pk=campana.pk)
+            encuestadores_actuales = campana.total_encuestadores_activos
+            pendientes = campana.invitaciones.filter(usada=False).count()
+            limite = campana.limite_encuestadores
+            ocupados = encuestadores_actuales + pendientes
+            if ocupados >= limite:
+                return Response({
+                    "error": f"Límite alcanzado. Tu plan permite un máximo de {limite} encuestadores."
+                }, status=status.HTTP_400_BAD_REQUEST)
+            invitacion = InvitacionEncuestador.objects.create(
+                token=f"vtx_{uuid.uuid4().hex}",
+                campana=campana,
+                creada_por=request.user,
+            )
 
-        if encuestadores_actuales >= limite:
-            nombre_plan = campana.tipo_plan.nombre if campana.tipo_plan else "de Campaña"
-            return Response({
-                "error": f"Límite alcanzado. Tu plan {nombre_plan} permite un máximo de {limite} encuestadores."
-            }, status=status.HTTP_400_BAD_REQUEST)
-
-        # Generar token criptográficamente único de un solo uso
-        token_hex = f"vtx_{uuid.uuid4().hex}"
-        creador = request.user if request.user.is_authenticated else campana.administrador
-        invitacion = InvitacionEncuestador.objects.create(
-            token=token_hex,
-            campana=campana,
-            creada_por=creador
-        )
-
+        enlace_completo = request.build_absolute_uri(f"/unirse/{invitacion.token}")
         return Response({
             "success": True,
+            "id": str(invitacion.pk),
             "token": invitacion.token,
             "enlace": f"/unirse/{invitacion.token}",
-            "enlace_completo": f"{request.build_absolute_uri('/')[:-1]}/unirse/{invitacion.token}",
+            "enlace_completo": enlace_completo,
+            "url_invitacion": enlace_completo,
             "creada_el": invitacion.creada_el.isoformat(),
             "estado": "Pendiente",
             "mensaje": "Enlace único de invitación generado exitosamente.",
             "cupo": {
                 "actuales": encuestadores_actuales,
                 "limite": limite,
-                "disponibles": limite - encuestadores_actuales
+                "disponibles": limite - ocupados - 1
             }
         }, status=status.HTTP_201_CREATED)
 
 
-class CampanaInvitarAPIView(views.APIView):
-    """
-    POST /api/v1/campana/invitar/
-    Generación universal de enlaces de invitación únicos para entrevistadores.
-    Aplica regla estricta de cupos máximos por campaña territorial:
-    - Campaña Comunal: Máximo 15 encuestadores activos.
-    - Campaña Municipal: Máximo 50 encuestadores activos.
-    - Campaña Departamental: Máximo 200 encuestadores activos.
-    """
-    permission_classes = [permissions.AllowAny]
-
-    def post(self, request, *args, **kwargs):
-        campana_id = request.data.get('campana_id')
-        campana = None
-
-        if campana_id and str(campana_id) not in ['campana-activa', 'camp-default', 'default']:
-            try:
-                campana = Campana.objects.filter(id=campana_id).first()
-            except Exception:
-                campana = None
-        if not campana and request.user.is_authenticated and hasattr(request.user, 'campana_administrada'):
-            campana = request.user.campana_administrada
-        if not campana:
-            campana = Campana.objects.filter(activa=True).first() or Campana.objects.first()
-
-        if not campana:
-            tipo_plan = TipoPlan.objects.first()
-            if not tipo_plan:
-                tipo_plan = TipoPlan.objects.create(
-                    codigo='COMUNAL',
-                    nombre='Campaña Comunal',
-                    limite_encuestadores=15,
-                    limite_encuestas=10000
-                )
-            admin_user = Usuario.objects.filter(rol__in=['ADMIN_CAMPANA', 'SUPERADMIN']).first() or Usuario.objects.first()
-            campana = Campana.objects.create(
-                nombre="Campaña Territorial Activa",
-                tipo_plan=tipo_plan,
-                administrador=admin_user,
-                activa=True
-            )
-
-        encuestadores_actuales = campana.encuestadores.filter(activo=True).count()
-        limite = campana.tipo_plan.limite_encuestadores if campana.tipo_plan else 15
-
-        if encuestadores_actuales >= limite:
-            nombre_plan = campana.tipo_plan.nombre if campana.tipo_plan else "de Campaña"
-            return Response({
-                "error": f"Límite alcanzado. Tu plan {nombre_plan} permite un máximo de {limite} encuestadores."
-            }, status=status.HTTP_400_BAD_REQUEST)
-
-        token_client = request.data.get('token', '').strip()
-        token_hex = token_client if token_client else f"vot_{uuid.uuid4().hex}"
-        creador = request.user if request.user.is_authenticated else campana.administrador
-        invitacion = InvitacionEncuestador.objects.create(
-            token=token_hex,
-            campana=campana,
-            creada_por=creador
-        )
-
-        url_invitacion = f"{request.build_absolute_uri('/')[:-1]}/unirse/{invitacion.token}"
-
-        return Response({
-            "success": True,
-            "id": str(invitacion.id),
-            "token": invitacion.token,
-            "url_invitacion": url_invitacion,
-            "enlace": f"/unirse/{invitacion.token}",
-            "enlace_completo": url_invitacion,
-            "creada_el": invitacion.creada_el.isoformat(),
-            "estado": "Pendiente",
-            "mensaje": f"Enlace único generado para {campana.nombre}.",
-            "cupo": {
-                "actuales": encuestadores_actuales,
-                "limite": limite,
-                "disponibles": limite - encuestadores_actuales
-            }
-        }, status=status.HTTP_201_CREATED)
+class CampanaInvitarAPIView(InvitacionCampanaAPIView):
+    http_method_names = ['post', 'options']
 
 
-class CampanaEntrevistadoresAPIView(views.APIView):
+class CampanaEntrevistadoresAPIView(SingleSessionEnforcedView):
     """
     GET /api/v1/campana/<campana_id>/entrevistadores/
     Retorna la lista unificada y simplificada de entrevistadores:
     - activos: Encuestadores registrados con nombre y opción de desvinculación.
     - en_espera: Enlaces de invitación pendientes de registro por el encuestador.
     """
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, campana_id=None, *args, **kwargs):
-        campana = None
-        if campana_id and str(campana_id) not in ['campana-activa', 'camp-default', 'default']:
-            try:
-                campana = Campana.objects.filter(id=campana_id).first()
-            except Exception:
-                campana = None
-
-        if not campana and request.user.is_authenticated and hasattr(request.user, 'campana_administrada'):
-            campana = request.user.campana_administrada
+        campana = resolver_campana(request, solo_administradas=True, campana_id=campana_id)
 
         if not campana:
             campana = Campana.objects.filter(activa=True).first() or Campana.objects.first()
@@ -1329,66 +1056,46 @@ class CampanaEntrevistadoresAPIView(views.APIView):
         }, status=status.HTTP_200_OK)
 
 
-class CampanaEliminarEntrevistadorAPIView(views.APIView):
+class CampanaEliminarEntrevistadorAPIView(SingleSessionEnforcedView):
     """
     DELETE /api/v1/campana/entrevistador/<encuestador_id>/
     Revoca y desvincula al entrevistador liberando de inmediato el cupo.
     También permite cancelar un enlace en espera si se pasa el ID de la invitación.
     """
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
     def delete(self, request, encuestador_id, *args, **kwargs):
-        # 1. Buscar en AsignacionEncuestador
-        asig = None
-        try:
-            asig = AsignacionEncuestador.objects.filter(encuestador__id=encuestador_id, activo=True).first()
-        except Exception:
-            pass
-
-        if not asig:
+        campanas = campanas_disponibles(request.user, solo_administradas=True)
+        with transaction.atomic():
+            asignaciones = AsignacionEncuestador.objects.select_for_update().filter(campana__in=campanas, activo=True)
             try:
-                asig = AsignacionEncuestador.objects.filter(id=encuestador_id, activo=True).first()
-            except Exception:
-                pass
+                usuario_id = uuid.UUID(encuestador_id)
+            except (TypeError, ValueError):
+                usuario_id = None
 
-        if asig:
-            asig.activo = False
-            asig.save(update_fields=['activo'])
+            asig = None
+            if usuario_id:
+                asig = asignaciones.filter(encuestador_id=usuario_id).first()
+            elif encuestador_id.isascii() and encuestador_id.isdigit() and len(encuestador_id) < 19:
+                asig = asignaciones.filter(pk=int(encuestador_id)).first()
 
-            enc = asig.encuestador
-            enc.is_active = False
-            if hasattr(enc, 'active_session_token'):
-                enc.active_session_token = None
-                enc.save(update_fields=['is_active', 'active_session_token'])
-            else:
-                enc.save(update_fields=['is_active'])
+            if asig:
+                asig.activo = False
+                asig.save(update_fields=['activo'])
+                encuestador = asig.encuestador
+                if not encuestador.asignaciones.filter(activo=True).exists():
+                    encuestador.is_active = False
+                encuestador.active_session_token = None
+                encuestador.save(update_fields=['is_active', 'active_session_token'])
+                return Response({"success": True, "mensaje": "Entrevistador desvinculado. Cupo liberado."})
 
-            return Response({
-                "success": True,
-                "mensaje": f"Entrevistador {enc.first_name or enc.username} desvinculado exitosamente. Cupo liberado."
-            }, status=status.HTTP_200_OK)
+            pendientes = InvitacionEncuestador.objects.select_for_update().filter(campana__in=campanas, usada=False)
+            invitacion = pendientes.filter(pk=usuario_id).first() if usuario_id else pendientes.filter(token=encuestador_id).first()
+            if invitacion:
+                invitacion.delete()
+                return Response({"success": True, "mensaje": "Enlace de invitación cancelado."})
 
-        # 2. Si es una invitación en espera que se desea cancelar
-        inv = None
-        try:
-            inv = InvitacionEncuestador.objects.filter(id=encuestador_id, usada=False).first()
-        except Exception:
-            pass
-
-        if not inv:
-            inv = InvitacionEncuestador.objects.filter(token=encuestador_id, usada=False).first()
-
-        if inv:
-            inv.delete()
-            return Response({
-                "success": True,
-                "mensaje": "Enlace de invitación cancelado y cupo liberado."
-            }, status=status.HTTP_200_OK)
-
-        return Response({
-            "success": True,
-            "mensaje": "Entrevistador desvinculado exitosamente."
-        }, status=status.HTTP_200_OK)
+        return Response({"error": "Entrevistador o invitación no encontrada."}, status=status.HTTP_404_NOT_FOUND)
 
 
 # ==============================================================================
@@ -1613,11 +1320,13 @@ class RegistroUsuarioAPIView(views.APIView):
                 plan_obj = TipoPlan.objects.filter(codigo=tipo_plan).first()
                 if plan_obj:
                     campana_creada = Campana.objects.create(
-                        nombre=f"Campaña de {usuario.first_name}",
+                        nombre=f"Campaña de {usuario.first_name}"[:150],
                         tipo_plan=plan_obj,
                         administrador=usuario
                     )
-                    campana_id = str(campana_creada.id)
+                    campana_id = str(campana_creada.pk)
+            else:
+                campana_id = str(crear_campana_inicial(usuario).pk)
 
             redirect_url = "/pago" if es_campana else "/mapa"
 
@@ -1696,7 +1405,7 @@ class LoginUsuarioAPIView(views.APIView):
         if not usuario:
             usuario = Usuario.objects.filter(username=email).first()
 
-        if not usuario or not usuario.check_password(password):
+        if not usuario or not usuario.is_active or not usuario.check_password(password):
             return Response({"error": "Credenciales inválidas. Verifica tu correo y contraseña."}, status=status.HTTP_401_UNAUTHORIZED)
 
         # Separación estricta de roles: Web es exclusivo para Administrador / Director
@@ -1764,16 +1473,20 @@ class LoginUsuarioAPIView(views.APIView):
             else:
                 plan_codigo = 'COMUNAL'
         elif rol_final == 'ENCUESTADOR':
-            interviewer_profile = getattr(usuario, 'interviewer_profile', None)
-            if interviewer_profile and interviewer_profile.campana:
-                campana_id = str(interviewer_profile.campana.id)
-                plan_codigo = interviewer_profile.campana.tipo_plan.codigo if interviewer_profile.campana.tipo_plan else 'COMUNAL'
+            campana_asignada = usuario.assigned_campaign
+            if campana_asignada and campana_asignada.activa:
+                campana_id = str(campana_asignada.id)
+                plan_codigo = campana_asignada.tipo_plan.codigo
             else:
                 plan_codigo = 'COMUNAL'
         elif rol_final == 'SUPERADMIN':
             plan_codigo = 'DEPARTAMENTAL'
         else:
             plan_codigo = 'FREE'
+            campana_propia = getattr(usuario, 'campana_administrada', None)
+            if not campana_propia:
+                campana_propia = crear_campana_inicial(usuario)
+            campana_id = str(campana_propia.pk)
 
         plan_info = dict(PLAN_SPECS.get(plan_codigo, PLAN_SPECS['FREE']))
         if rol_final == 'ADMIN_CAMPANA' and 'campana' in locals() and campana and campana.tipo_plan:
@@ -2127,46 +1840,27 @@ class DefinirProyectoAPIView(views.APIView):
         }, status=status.HTTP_200_OK)
 
 
-class EncuestadorSessionAPIView(views.APIView):
+class EncuestadorSessionAPIView(SingleSessionEnforcedView):
     """
     GET /api/v1/encuestador/session/
     Retorna los datos de contexto del encuestador autenticado y el nombre
     del proyecto/campaña definido por el Administrador.
     """
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, *args, **kwargs):
-        auth_header = request.headers.get('Authorization', '')
-        token = auth_header.replace('Bearer ', '').strip() or request.GET.get('token', '').strip()
-        usuario_id = request.GET.get('usuario_id') or request.GET.get('user_id')
-
-        usuario = None
-        if token:
-            usuario = Usuario.objects.filter(active_session_token=token).first()
-        if not usuario and usuario_id:
-            usuario = Usuario.objects.filter(id=usuario_id).first()
-        if not usuario and request.user.is_authenticated:
-            usuario = request.user
-        if not usuario:
-            usuario = Usuario.objects.filter(rol='ENCUESTADOR').order_by('-date_joined').first()
-
-        if not usuario:
-            return Response({"error": "No hay sesión activa de encuestador."}, status=status.HTTP_404_NOT_FOUND)
-
-        campana = None
-        asignacion = AsignacionEncuestador.objects.filter(encuestador=usuario, activo=True).select_related('campana', 'campana__administrador').first()
-        if asignacion:
-            campana = asignacion.campana
-        elif hasattr(usuario, 'interviewer_profile') and usuario.interviewer_profile and usuario.interviewer_profile.campana:
-            campana = usuario.interviewer_profile.campana
-        else:
-            campana = Campana.objects.filter(activa=True).first()
+        usuario = request.user
+        if not usuario.es_encuestador:
+            return Response({"error": "Esta sesión no pertenece a un encuestador."}, status=status.HTTP_403_FORBIDDEN)
+        campana = resolver_campana(request)
+        if not campana:
+            return Response({"error": "No hay una campaña asignada a este encuestador."}, status=status.HTTP_404_NOT_FOUND)
 
         director_nombre = "Director de Campaña"
         if campana and hasattr(campana, 'administrador') and campana.administrador:
             director_nombre = campana.administrador.get_full_name() or campana.administrador.first_name or "Director de Campaña"
 
-        proyecto_nombre = campana.nombre if campana else (usuario.proyecto_nombre or "Censo de Infraestructura Barrio Norte")
+        proyecto_nombre = campana.nombre
 
         return Response({
             "encuestador": {
@@ -2174,7 +1868,7 @@ class EncuestadorSessionAPIView(views.APIView):
                 "nombre_completo": usuario.get_full_name() or usuario.first_name or usuario.username
             },
             "proyecto": {
-                "id": str(campana.id) if campana else None,
+                "id": str(campana.id),
                 "nombre": proyecto_nombre,
                 "director": director_nombre
             }
@@ -2199,6 +1893,19 @@ def OBTENER_LIMITE_PINES(tipo_plan):
 def OBTENER_LIMITE_ENCUESTADORES(tipo_plan):
     plan_upper = str(tipo_plan).upper()
     return PLAN_LIMITS_CONFIG.get(plan_upper, PLAN_LIMITS_CONFIG['COMUNAL'])['encuestadores']
+
+def crear_campana_inicial(usuario):
+    plan, _ = TipoPlan.objects.get_or_create(codigo='FREE', defaults={
+        'nombre': PLAN_LIMITS_CONFIG['FREE']['nombre'],
+        'limite_encuestadores': 0,
+        'limite_encuestas': 100,
+    })
+    campana, _ = Campana.objects.get_or_create(administrador=usuario, defaults={
+        'nombre': f"Campaña de {usuario.first_name or usuario.username}"[:150],
+        'tipo_plan': plan,
+    })
+    return campana
+
 
 def OBTENER_PLANTILLA_DEFAULT_CAMPANA():
     return [
@@ -2347,65 +2054,36 @@ class UpgradePlanAPIView(views.APIView):
 # 20. SINCRONIZACIÓN POR LOTES (APP ANDROID -> API NUBE)
 # ==============================================================================
 
-class SurveyBatchSyncAPIView(views.APIView):
-    """
-    POST /api/v1/surveys/sync-batch/
-    Recibe lotes de encuestas recolectadas offline en la App Móvil Android y las persiste
-    en PostGIS vinculadas al campana_id correspondiente, validando Habeas Data obligatorio.
-    """
+class SurveyBatchSyncAPIView(SingleSessionEnforcedView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, *args, **kwargs):
-        campana_id = request.data.get('campana_id') or request.data.get('campaignId') or request.headers.get('X-Campaign-Id')
-        lote = request.data.get('encuestas') or request.data.get('surveys') or []
-
-        if not campana_id:
-            return Response({"error": "campana_id es obligatorio."}, status=status.HTTP_400_BAD_REQUEST)
-
-        campana = get_object_or_404(Campana, id=campana_id)
-        plantilla_activa = PlantillaEncuesta.objects.filter(campana=campana, activa=True).first()
-        requiere_habeas = plantilla_activa.habeas_data_obligatorio if plantilla_activa else True
+        if not isinstance(request.data, Mapping):
+            return Response({"error": "La solicitud debe ser un objeto JSON."}, status=400)
+        lote = request.data.get('encuestas', request.data.get('surveys'))
+        if not isinstance(lote, list) or not lote:
+            return Response({"error": "Incluye una lista de encuestas para sincronizar."}, status=400)
+        campana = resolver_campana(request)
+        if not campana:
+            return Response({"error": "No hay campaña activa para sincronizar las encuestas."}, status=404)
 
         creadas = []
         rechazadas = []
-
         for idx, item in enumerate(lote):
-            habeas_ok = bool(item.get('habeas_data_aceptado') or item.get('habeasDataAceptado'))
-            if requiere_habeas and not habeas_ok:
-                rechazadas.append({
-                    "index": idx,
-                    "error": "Cláusula Habeas Data (Ley 1581 de 2012) obligatoria antes de guardar."
-                })
-                continue
-
             try:
-                lat = float(item.get('lat', item.get('latitude')))
-                lng = float(item.get('lng', item.get('longitude')))
-                punto = Point(lng, lat, srid=4326)
-                enc = Encuesta.objects.create(
-                    campana=campana,
-                    encuestador=request.user,
-                    plantilla=plantilla_activa,
-                    nombre_completo=str(item.get('name') or item.get('nombre_completo') or '').strip(),
-                    cedula=str(item.get('cedula') or (item.get('answers') or {}).get('cedula') or '').strip(),
-                    direccion=str(item.get('address') or item.get('direccion') or '').strip(),
-                    coordenadas=punto,
-                    respuestas_personalizadas=item.get('answers') or item.get('respuestas_personalizadas') or {},
-                    habeas_data_aceptado=habeas_ok,
-                    plan_origen='android_batch_sync',
-                )
-                creadas.append(str(enc.id))
-            except Exception as exc:
-                rechazadas.append({"index": idx, "error": str(exc)})
+                pin = registrar_encuesta(campana, request.user, item, 'android_batch_sync')
+                creadas.append(pin['id'])
+            except APIException as exc:
+                rechazadas.append({"index": idx, "error": exc.detail, "status": exc.status_code})
 
         return Response({
-            "success": True,
-            "campana_id": str(campana.id),
+            "success": bool(creadas),
+            "campana_id": str(campana.pk),
             "sincronizados": len(creadas),
             "rechazados": len(rechazadas),
             "ids": creadas,
             "rechazos": rechazadas,
-        }, status=status.HTTP_201_CREATED)
+        }, status=status.HTTP_201_CREATED if creadas else status.HTTP_400_BAD_REQUEST)
 
 
 # ==============================================================================
@@ -2435,38 +2113,12 @@ def _ensure_default_plantilla_for_campana(campana: Campana) -> list:
     return plantillas
 
 
-class PlantillaActivaAndroidAPIView(views.APIView):
-    """
-    GET /api/v1/plantillas/activa/?campana_id=...
-    Endpoint dedicado para la App Móvil Android: entrega el JSON completo de la plantilla activa
-    (responsabilidades, lista ordenada de campos nativos + personalizados y clausula_habeas_data)
-    para construir dinámicamente el formulario en terreno.
-    """
-    permission_classes = [permissions.AllowAny]
+class PlantillaActivaAndroidAPIView(SingleSessionEnforcedView):
+    """Entrega la plantilla activa a miembros autenticados de la campaña."""
+    permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, *args, **kwargs):
-        campana_id = (
-            request.GET.get('campana_id')
-            or request.GET.get('campaignId')
-            or request.headers.get('X-Campaign-Id')
-        )
-        campana = None
-        if campana_id:
-            try:
-                uuid_id = uuid.UUID(str(campana_id))
-                campana = Campana.objects.filter(id=uuid_id).first()
-            except (ValueError, TypeError, ValidationError):
-                campana = Campana.objects.filter(nombre__icontains=str(campana_id)).first()
-        elif request.user and request.user.is_authenticated:
-            if hasattr(request.user, 'campana_administrada'):
-                campana = request.user.campana_administrada
-            else:
-                asignacion = AsignacionEncuestador.objects.filter(
-                    encuestador=request.user, activo=True
-                ).select_related('campana').first()
-                if asignacion:
-                    campana = asignacion.campana
-
+        campana = resolver_campana(request)
         if not campana:
             return Response(
                 {"success": False, "error": "Campaña no encontrada para obtener plantilla activa."},
@@ -2488,7 +2140,7 @@ class PlantillaActivaAndroidAPIView(views.APIView):
         )
 
 
-class PlantillaEncuestaAPIView(views.APIView):
+class PlantillaEncuestaAPIView(SingleSessionEnforcedView):
     """
     GET / POST / PUT / DELETE /api/v1/plantillas/
     Administración en la nube de plantillas con responsabilidades, censura de datos sensibles
@@ -2497,44 +2149,17 @@ class PlantillaEncuestaAPIView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def _resolve_campana(self, request):
-        campana_id = (
-            request.GET.get('campana_id')
-            or request.data.get('campana_id')
-            or request.data.get('campanaId')
-            or request.headers.get('X-Campaign-Id')
-        )
-        if campana_id:
-            try:
-                uuid_id = uuid.UUID(str(campana_id))
-                campana = Campana.objects.filter(id=uuid_id).first()
-                if campana:
-                    return campana
-            except (ValueError, TypeError, ValidationError):
-                campana = Campana.objects.filter(nombre__icontains=str(campana_id)).first()
-                if campana:
-                    return campana
-        if hasattr(request.user, 'campana_administrada') and request.user.campana_administrada:
-            return request.user.campana_administrada
-        campana = Campana.objects.filter(administrador=request.user).first() if request.user.is_authenticated else None
-        if campana:
-            return campana
-        return Campana.objects.first()
+        return resolver_campana(request, solo_administradas=True)
 
-    def _resolve_plantilla(self, plantilla_id):
-        if not plantilla_id:
-            return None
-        try:
-            uuid_id = uuid.UUID(str(plantilla_id))
-            plantilla = Plantilla.objects.filter(id=uuid_id).first()
-            if plantilla:
-                return plantilla
-        except (ValueError, TypeError, ValidationError):
-            pass
-        return Plantilla.objects.filter(id=plantilla_id).first()
+    def _resolve_plantilla(self, request, plantilla_id):
+        return Plantilla.objects.filter(
+            pk=plantilla_id,
+            campana__in=campanas_disponibles(request.user, solo_administradas=True),
+        ).first()
 
     def get(self, request, plantilla_id=None, *args, **kwargs):
         if plantilla_id:
-            plantilla = self._resolve_plantilla(plantilla_id)
+            plantilla = self._resolve_plantilla(request, plantilla_id)
             if not plantilla:
                 return Response({"success": False, "error": "Plantilla no encontrada."}, status=status.HTTP_404_NOT_FOUND)
             return Response(
@@ -2598,15 +2223,16 @@ class PlantillaEncuestaAPIView(views.APIView):
                 "data": serialize_plantilla(nueva),
                 "results": [serialize_plantilla(p) for p in Plantilla.objects.filter(campana=campana)],
             }, status=status.HTTP_201_CREATED)
-        except Exception as exc:
-            import logging
-            logging.getLogger(__name__).error("Error al crear plantilla: %s", exc, exc_info=True)
-            return Response({"success": False, "error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except (APIException, Http404):
+            raise
+        except Exception:
+            logger.exception("Error al crear plantilla.")
+            return Response({"success": False, "error": "No se pudo crear la plantilla."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     def put(self, request, plantilla_id=None, *args, **kwargs):
         try:
-            plantilla = self._resolve_plantilla(plantilla_id)
-            if not plantilla:
+            plantilla = self._resolve_plantilla(request, plantilla_id)
+            if not plantilla_id:
                 campana = self._resolve_campana(request)
                 if campana:
                     plantilla = Plantilla.objects.filter(campana=campana, activa=True).first()
@@ -2639,13 +2265,14 @@ class PlantillaEncuestaAPIView(views.APIView):
                 "data": serialize_plantilla(plantilla),
                 "results": [serialize_plantilla(p) for p in Plantilla.objects.filter(campana=plantilla.campana)],
             }, status=status.HTTP_200_OK)
-        except Exception as exc:
-            import logging
-            logging.getLogger(__name__).error("Error al actualizar plantilla: %s", exc, exc_info=True)
-            return Response({"success": False, "error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except (APIException, Http404):
+            raise
+        except Exception:
+            logger.exception("Error al actualizar plantilla.")
+            return Response({"success": False, "error": "No se pudo actualizar la plantilla."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     def delete(self, request, plantilla_id=None, *args, **kwargs):
-        plantilla = self._resolve_plantilla(plantilla_id)
+        plantilla = self._resolve_plantilla(request, plantilla_id)
         if not plantilla:
             return Response({"success": False, "error": "Plantilla no encontrada."}, status=status.HTTP_404_NOT_FOUND)
         campana = plantilla.campana

@@ -10,6 +10,12 @@ export type GeocodeSource = 'gps' | 'direccion' | 'ajuste_manual' | 'barrio' | '
 
 export type GoogleLocationType = 'ROOFTOP' | 'RANGE_INTERPOLATED' | 'GEOMETRIC_CENTER' | 'APPROXIMATE';
 
+export interface BarrioCatalogEntry {
+  name: string;
+  lat: number;
+  lng: number;
+}
+
 export interface StructuredAddressInput {
   departamento: string;
   municipio: string;

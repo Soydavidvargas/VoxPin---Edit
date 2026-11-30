@@ -6,6 +6,7 @@ Connects Kafka Event Stream with Django Channels WebSockets for Real-time Leafle
 
 import json
 import logging
+import os
 import threading
 from typing import Optional
 from asgiref.sync import async_to_sync
@@ -14,7 +15,9 @@ from channels.layers import get_channel_layer
 logger = logging.getLogger(__name__)
 
 KAFKA_TOPIC_PINES = 'votality-pines'
-KAFKA_BOOTSTRAP_SERVERS = ['localhost:9092']
+KAFKA_BOOTSTRAP_SERVERS = [
+    server.strip() for server in os.getenv('KAFKA_BOOTSTRAP_SERVERS', '').split(',') if server.strip()
+]
 
 
 class VotalityKafkaProducer:
@@ -24,6 +27,8 @@ class VotalityKafkaProducer:
     """
     def __init__(self):
         self._producer = None
+        if not KAFKA_BOOTSTRAP_SERVERS:
+            return
         try:
             from kafka import KafkaProducer
             self._producer = KafkaProducer(
@@ -85,6 +90,9 @@ def start_kafka_consumer_worker():
     Worker en segundo plano para consumir del topic 'votality-pines'
     y retransmitir a WebSockets.
     """
+    if not KAFKA_BOOTSTRAP_SERVERS:
+        return
+
     def _run():
         try:
             from kafka import KafkaConsumer

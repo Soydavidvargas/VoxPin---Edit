@@ -7,7 +7,6 @@ import {
   Copy,
   Check,
   Trash2,
-  AlertTriangle,
   Sparkles,
   Shield,
   Layers,
@@ -23,15 +22,13 @@ import {
   Building,
   ArrowRight,
   Filter,
-  Calendar,
-  Clock,
-  Crown,
 } from 'lucide-react';
 import { AdminPlanTier, CensusSectorData, Interviewer, PLAN_CONFIGS, UserRole, SurveyRecord } from '../../types/votality';
 import { GeoSuggestItem, getTerritorialSuggestions } from '../../data/colombiaTerritoryData';
 import { VotalityInvitationsModal } from './VotalityInvitationsModal';
 import { ModuloEntrevistadores } from './ModuloEntrevistadores';
 import { UserSession } from '../auth/AuthPage';
+import { CAMPAIGN_DATA_POLICY, CAMPAIGN_PLAN_TIERS, PREMIUM_DATA_POLICY, PREMIUM_PRICE } from '../../data/planCatalog';
 
 export interface VotalityFilterSelection {
   type: 'departamento' | 'municipio' | 'encuestador';
@@ -60,6 +57,7 @@ interface VotalityNavbarProps {
   projectName?: string;
   externalSearchQuery?: string;
   onNavigateToJoin?: (token: string) => void;
+  sessionToken?: string;
   onNavigateToLanding?: () => void;
   currentUser?: UserSession | null;
   onOpenTutorial?: () => void;
@@ -89,6 +87,7 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
   projectName,
   externalSearchQuery,
   onNavigateToJoin,
+  sessionToken,
   onNavigateToLanding,
   currentUser,
   onOpenTutorial,
@@ -114,6 +113,7 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
   }, [activeFilter, externalSearchQuery]);
 
   const profileRef = useRef<HTMLDivElement>(null);
+  const profileTriggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
 
   const currentPlan = currentRole === 'free' ? PLAN_CONFIGS.free : PLAN_CONFIGS[adminTier];
@@ -128,86 +128,17 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
   const isFree = currentRole === 'free' && !isEncuestador;
   const isAdmin = !isEncuestador && !isFree;
 
-  // Determinar la licencia adquirida / plan según la suscripción con la que inició
-  const effectiveTier = adminTier || 'comunal';
-
-  const licenseData = isEncuestador
-    ? {
-        title: 'Plan Básico',
-        price: 'Token de Equipo',
-        scope: 'Operador de Campo / Terreno',
-        description: 'Acceso autorizado mediante enlace de invitación para recolección en terreno.',
-        vigencia: '6 Meses (Duración de la campaña)',
-        interviewersLimit: '1 operador de campo',
-        pinsLimit: 'Ilimitados según campaña',
-        benefit: 'Sincronización satelital en tiempo real con la campaña asignada.',
-        badge: 'BÁSICO',
-        isCampaign: false,
-      }
-    : isFree
-    ? {
-        title: 'Plan Básico (Free)',
-        price: '$0 COP (Jamás Pagas)',
-        scope: 'Evaluación y Uso Individual',
-        description: 'Límite estricto de 100 pines propios. Sin gestión de equipo de encuestadores.',
-        vigencia: 'Tiempo Ilimitado (Para siempre)',
-        interviewersLimit: '0 encuestadores',
-        pinsLimit: '100 pines propios',
-        benefit: 'Estadísticas básicas con limitación de métricas avanzadas.',
-        badge: 'GRATUITO',
-        isCampaign: false,
-      }
-    : effectiveTier === 'premium'
-    ? {
-        title: 'Plan Premium',
-        price: '$350.000 COP (Mensual)',
-        scope: 'Eventos, Grupos y Profesionales',
-        description: 'Suscripción mensual flexible: hasta 30 encuestadores y 1.000 pines. Resguardo temporal de 3 meses si no renuevas, con envío previo de respaldo en PDF y Excel.',
-        vigencia: 'Mensual (3 Meses de resguardo post-vencimiento)',
-        interviewersLimit: 'Hasta 30 encuestadores',
-        pinsLimit: '1.000 pines propios',
-        benefit: 'Estadísticas completas con descarga en Excel y PDF.',
-        badge: 'PREMIUM',
-        isCampaign: false,
-      }
-    : effectiveTier === 'municipal'
-    ? {
-        title: 'Plan Campaña Municipal',
-        price: '$9.500.000 COP',
-        scope: 'Alcaldía y Concejo Municipal',
-        description: 'Cobertura integral para cabeceras municipales, ciudades intermedias y equipos robustos.',
-        vigencia: '6 Meses',
-        interviewersLimit: 'Hasta 50 encuestadores',
-        pinsLimit: '50.000 pines máximo',
-        benefit: 'Estadísticas avanzadas de sus encuestas en tiempo real.',
-        badge: 'MÁS ELEGIDO',
-        isCampaign: true,
-      }
-    : effectiveTier === 'departamental'
-    ? {
-        title: 'Plan Campaña Departamental',
-        price: '$18.000.000 COP',
-        scope: 'Gobernación y Asamblea',
-        description: 'Infraestructura de alta capacidad para múltiples municipios y despliegue masivo simultáneo.',
-        vigencia: '6 Meses',
-        interviewersLimit: 'Hasta 200 encuestadores',
-        pinsLimit: '250.000 pines máximo',
-        benefit: 'Estadísticas departamentales de sus encuestas en tiempo real.',
-        badge: 'DEPARTAMENTAL',
-        isCampaign: true,
-      }
-    : {
-        title: 'Plan Campaña Comunal',
-        price: '$3.500.000 COP',
-        scope: 'Comunas, Corregimientos y JAL',
-        description: 'Diseñado para liderazgos locales, ediles y campañas en comunas o sectores barriales.',
-        vigencia: '6 Meses',
-        interviewersLimit: 'Hasta 15 encuestadores',
-        pinsLimit: '10.000 pines máximo',
-        benefit: 'Estadísticas completas de sus encuestas en tiempo real.',
-        badge: 'COMUNAL',
-        isCampaign: true,
-      };
+  const campaignPlan = isAdmin ? CAMPAIGN_PLAN_TIERS.find((plan) => plan.codigo.toLowerCase() === adminTier) : undefined;
+  const isPremium = isAdmin && adminTier === 'premium';
+  const planTitle = isEncuestador ? 'Acceso de encuestador'
+    : isFree ? 'Plan Básico'
+    : isPremium ? 'Plan Premium'
+    : campaignPlan?.nombre ?? currentPlan.name;
+  const planPrice = isEncuestador ? 'Por invitación'
+    : isFree ? 'Gratis'
+    : isPremium ? `${PREMIUM_PRICE} al mes`
+    : `${campaignPlan?.precio ?? ''} por 6 meses`;
+  const dataPolicy = isPremium ? PREMIUM_DATA_POLICY : campaignPlan ? CAMPAIGN_DATA_POLICY : undefined;
 
   // Close profile on click outside
   useEffect(() => {
@@ -424,6 +355,11 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && searchQuery.trim()) {
+      e.preventDefault();
+      setIsSearchFocused(false);
+      onGeocodeSearch(searchQuery);
+    }
     if (e.key === 'Escape') {
       setIsSearchFocused(false);
     }
@@ -431,77 +367,28 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
 
   return (
     <header className="relative z-30 w-full bg-[#000000] border-b border-[#262626] text-[#FFFFFF] font-sans antialiased select-none">
-      {/* Top Fixed Header with Project Name, User Name and Plan / Role Badge */}
-      <div className="bg-[#111111] border-b border-[#222222] px-4 py-1.5 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs font-mono">
-          <div className="flex items-center gap-1.5 text-white font-bold tracking-wider">
-            <span className="w-2 h-2 rounded-full bg-white animate-pulse"></span>
-            <span>VOTALITY</span>
-          </div>
-
-          <span className="text-[#444444] hidden sm:inline">|</span>
-
-          {/* Etiqueta Fija: PROYECTO: [Nombre del Proyecto ingresado por el usuario] */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#888888] text-[11px] uppercase tracking-wider font-semibold">PROYECTO:</span>
-            <span className="px-2 py-0.5 rounded-[2.6px] bg-[#1a1a1a] border border-[#333333] text-white font-bold tracking-wide">
-              {projectName || 'Proyecto de Investigación'}
-            </span>
-          </div>
-
-          <span className="text-[#444444] hidden sm:inline">|</span>
-
-          {/* Nombre del Usuario logueado registrado en la base de datos */}
-          <div className="flex items-center gap-1.5 text-[#aaaaaa]">
-            <span className="text-[#666666] text-[11px] uppercase">USUARIO:</span>
-            <span className="text-white font-semibold">{userName || 'Administrador'}</span>
-          </div>
-        </div>
-
-        {/* Fixed Active Session Badge (100% Derived from user.plan / user.rol) */}
-        <div className="flex items-center gap-2">
-          {currentRole === 'free' ? (
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[2.6px] border border-[#444444] bg-[#000000] text-xs font-mono text-[#CCCCCC]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#888888]"></span>
-              <span className="font-bold tracking-wider uppercase text-white">Plan Básico (Free)</span>
-            </div>
-          ) : currentRole === 'encuestador' ? (
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[2.6px] border border-[#444444] bg-[#000000] text-xs font-mono text-[#CCCCCC]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#888888]"></span>
-              <span className="font-bold tracking-wider uppercase text-white">Encuestador de Campo</span>
-            </div>
-          ) : (
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[2.6px] border border-white bg-[#000000] text-xs font-mono shadow-[0_0_15px_rgba(255,255,255,0.1)]">
-              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>
-              <span className="font-bold tracking-wider uppercase text-white">
-                {adminTier === 'premium'
-                  ? 'Plan Premium'
-                  : adminTier === 'municipal'
-                  ? 'Campaña Municipal'
-                  : adminTier === 'departamental'
-                  ? 'Campaña Departamental'
-                  : 'Campaña Comunal'}
-              </span>
-              <span className="text-[#666666] text-[10px] hidden sm:inline">
-                [{currentPlan.maxInterviewers} encuestadores · {currentPlan.maxPins.toLocaleString()} pines]
-              </span>
-            </div>
-          )}
+      <div className="border-b border-neutral-800 bg-neutral-950 px-4 py-2 text-sm md:px-6">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 font-bold text-white">Votality</span>
+          {projectName && <span className="truncate border-l border-neutral-700 pl-2 text-neutral-300">{projectName}</span>}
         </div>
       </div>
 
       {/* Main Navbar */}
-      <div className="h-16 px-4 md:px-6 flex items-center justify-between gap-4">
-        {/* Left: Brand Tag */}
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 font-mono text-xs font-bold tracking-widest text-white">
-            <span className="w-2.5 h-2.5 rounded-[2px] bg-white"></span>
-            <span className="hidden sm:inline">PANEL TERRITORIAL</span>
-          </div>
-        </div>
+      <div className="min-h-14 px-3 md:px-6 flex items-center justify-between gap-1.5 sm:gap-4">
+        {onOpenTutorial && (
+          <button
+            type="button"
+            onClick={onOpenTutorial}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-white hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-emerald-400"
+          >
+            <PlayCircle aria-hidden="true" className="hidden size-4 text-emerald-400 sm:block" />
+            Ayuda
+          </button>
+        )}
 
         {/* Center: Filtro con solo 3 opciones: Departamentos, Municipios y Encuestadores */}
-        <div id="barra-filtro" ref={searchRef} className="relative flex-1 max-w-xl mx-2">
+        <div id="barra-filtro" ref={searchRef} className="relative min-w-0 flex-1 max-w-xl">
           <div className="relative flex items-center">
             <button
               type="button"
@@ -517,8 +404,9 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={handleKeyDown}
               onFocus={() => setIsSearchFocused(true)}
-              placeholder="Filtrar por Departamento, Municipio o Encuestador..."
-              className={`w-full bg-[#111111] hover:bg-[#161616] focus:bg-[#000000] text-[#FFFFFF] placeholder-[#666666] text-xs font-mono pl-9 pr-9 py-2 border ${
+              aria-label="Buscar en el mapa"
+              placeholder="Buscar en el mapa"
+              className={`w-full bg-[#111111] hover:bg-[#161616] focus:bg-[#000000] text-[#FFFFFF] placeholder-neutral-400 min-h-11 text-sm pl-9 pr-9 py-2 border ${
                 activeFilter
                   ? 'border-[#00FF85] text-[#00FF85] font-semibold'
                   : 'border-[#333333] focus:border-[#FFFFFF]'
@@ -538,6 +426,12 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
           {/* Dropdown del Filtro: Departamentos, Municipios y Encuestadores */}
           {isSearchFocused && (
             <div className="absolute top-full left-0 right-0 mt-1.5 bg-[#000000] border-2 border-[#333333] rounded-sm shadow-2xl overflow-hidden z-[2000] max-h-[75vh] flex flex-col font-sans">
+              {searchQuery.trim() && (
+                <button type="button" className="border-b border-white/15 px-3 py-2 text-left text-xs hover:bg-white/10"
+                  onClick={() => { setIsSearchFocused(false); onGeocodeSearch(searchQuery); }}>
+                  Buscar en el mapa
+                </button>
+              )}
               {/* Header con Pestañas de las 3 Opciones */}
               <div className="p-2.5 bg-[#0d0d0d] border-b border-[#222222] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1">
@@ -837,8 +731,17 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
           )}
 
           {/* Profile Icon & Dropdown Modal */}
-          <div ref={profileRef} className="relative">
+          <div
+            ref={profileRef}
+            className="relative"
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || !isProfileOpen) return;
+              setIsProfileOpen(false);
+              profileTriggerRef.current?.focus();
+            }}
+          >
             <button
+              ref={profileTriggerRef}
               id="btn-perfil-trigger"
               onClick={() => setIsProfileOpen(!isProfileOpen)}
               className={`flex items-center gap-2 p-2 rounded-sm border transition-all cursor-pointer ${
@@ -846,7 +749,9 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
                   ? 'bg-[#FFFFFF] text-[#000000] border-[#FFFFFF]'
                   : 'bg-[#000000] text-[#FFFFFF] border-[#444444] hover:border-[#FFFFFF]'
               }`}
-              title="Perfil de Usuario y Configuración"
+              aria-expanded={isProfileOpen}
+              aria-controls={isProfileOpen ? "modal-perfil" : undefined}
+              aria-label="Perfil y plan"
             >
               <User className="w-4 h-4" />
               <ChevronDown className="w-3 h-3 opacity-70" />
@@ -856,7 +761,7 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
           {isProfileOpen && (
             <div
               id="modal-perfil"
-              className="absolute right-0 top-full mt-2 w-84 sm:w-[410px] bg-[#000000] border border-[#FFFFFF] rounded-sm shadow-2xl p-4 text-xs font-sans z-50 animate-in fade-in slide-in-from-top-2 duration-150"
+              className="absolute right-0 top-full mt-2 max-h-[calc(100dvh-7rem)] w-[min(25rem,calc(100vw-1.5rem))] overflow-y-auto bg-[#000000] border border-[#FFFFFF] rounded-sm shadow-2xl p-4 text-xs font-sans z-50 animate-in fade-in slide-in-from-top-2 duration-150"
             >
               {/* Header: Personal Info */}
               <div className="pb-3 border-b border-[#262626] flex items-start justify-between">
@@ -902,88 +807,45 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
                   )}
                 </div>
 
-                {/* 2. Licencia Adquirida */}
-                <div className="pt-2.5 border-t border-[#1c1c1c]">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#888888]">
-                      Licencia Adquirida:
-                    </span>
-                    <span className="text-[10px] font-mono font-semibold text-[#00FF85] flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-pulse"></span>
-                      {licenseData.price}
-                    </span>
+                <section aria-labelledby="profile-plan-heading" className="space-y-2 border-t border-neutral-800 pt-3 text-sm">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                    <h3 id="profile-plan-heading" className="font-semibold text-white">{planTitle}</h3>
+                    <p className="text-neutral-200 tabular-nums">{planPrice}</p>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <div className="text-sm font-bold text-[#FFFFFF] font-sans">
-                      {licenseData.title}
-                    </div>
-                    {licenseData.badge === 'MÁS ELEGIDO' ? (
-                      <span className="px-1.5 py-0.5 bg-[#FFFFFF] text-[#000000] text-[9px] font-mono font-bold uppercase rounded-xs">
-                        MÁS ELEGIDO
-                      </span>
-                    ) : (
-                      <span className="px-1.5 py-0.5 bg-[#181818] text-[#888888] border border-[#333333] text-[9px] font-mono uppercase rounded-xs">
-                        {licenseData.badge}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[10px] text-[#777777] font-mono mt-0.5">
-                    [{licenseData.scope}]
-                  </div>
-                </div>
-
-                {/* 3. Capacidades y Parámetros del Plan */}
-                <div className="pt-2.5 border-t border-[#1c1c1c] space-y-1.5 text-[10px] font-mono">
-                  <div className="flex items-center justify-between text-[#888888]">
-                    <span>Vigencia de la licencia:</span>
-                    <span className="text-[#00FF85] font-bold flex items-center gap-1">
-                      <Clock className="w-3 h-3 text-[#00FF85]" />
-                      {licenseData.vigencia}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-[#888888]">
-                    <span>Encuestadores permitidos:</span>
-                    <span className="text-[#FFFFFF] font-semibold">{licenseData.interviewersLimit}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-[#888888]">
-                    <span>Límite máximo de pines:</span>
-                    <span className="text-[#FFFFFF] font-semibold">{licenseData.pinsLimit}</span>
-                  </div>
-                  <div className="flex items-start justify-between gap-2 text-[#888888]">
-                    <span className="shrink-0">Beneficio activo:</span>
-                    <span className="text-[#00FF85] text-right font-sans text-[10px] leading-tight">
-                      {licenseData.benefit}
-                    </span>
-                  </div>
-
-                  {/* Aviso de Vigencia de 6 Meses y Respaldo por Correo */}
-                  {licenseData.isCampaign && (
-                    <div className="mt-2.5 p-2.5 rounded-sm bg-[#141005] border border-amber-500/40 text-[10px] font-mono space-y-1">
-                      <div className="flex items-center gap-1.5 text-amber-300 font-bold uppercase tracking-wider text-[9px]">
-                        <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
-                        <span>Aviso de Vigencia (6 Meses) y Respaldo</span>
-                      </div>
-                      <p className="text-[#aaaaaa] leading-relaxed text-[9.5px]">
-                        La licencia dura 6 meses. Antes de 15 días de que se acabe la licencia, se le va a borrar toda la información por seguridad, pero se le enviará automáticamente en <strong className="text-white">PDF y Excel</strong> al correo la última información guardada.
-                      </p>
-                    </div>
+                  {isEncuestador ? (
+                    <p className="text-neutral-300">Puedes registrar encuestas para tu equipo.</p>
+                  ) : (
+                    <p className="text-neutral-300">
+                      Hasta {currentPlan.maxPins.toLocaleString('es-CO')} lugares en el mapa
+                      {isFree ? ' · Uso individual con anuncios' : ` · Hasta ${currentPlan.maxInterviewers} encuestadores`}
+                    </p>
                   )}
-                </div>
+                  {dataPolicy && (
+                    <details className="text-neutral-300">
+                      <summary className="min-h-10 w-fit cursor-pointer rounded-sm py-2 text-white underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-emerald-400">
+                        Vigencia y copia de tus datos
+                      </summary>
+                      <p className="pb-2 leading-relaxed">{dataPolicy}</p>
+                    </details>
+                  )}
+                  {!isEncuestador && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        profileTriggerRef.current?.focus();
+                        setIsProfileOpen(false);
+                        onOpenUpgradeModal();
+                      }}
+                      className={`min-h-11 w-full rounded-md border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                        isFree ? 'border-amber-300 bg-amber-300 text-black hover:bg-amber-200'
+                          : 'border-neutral-600 bg-neutral-900 text-white hover:bg-neutral-800'
+                      }`}
+                    >
+                      {isFree ? 'Elegir Premium' : 'Comparar licencias de campaña'}
+                    </button>
+                  )}
+                </section>
               </div>
-
-              {/* BOTÓN VER TUTORIAL (DISPONIBLE PARA TODOS LOS ROLES) */}
-              <button
-                id="btn-perfil-ver-tutorial"
-                onClick={() => {
-                  setIsProfileOpen(false);
-                  if (onOpenTutorial) onOpenTutorial();
-                }}
-                className="w-full mt-3 py-2.5 px-3 bg-[#111111] hover:bg-[#1a1a1a] text-[#FFFFFF] hover:text-[#00FF85] border border-[#2e2e2e] hover:border-[#00FF85]/60 text-xs font-mono uppercase tracking-wider font-semibold transition-all rounded-sm flex items-center justify-center gap-2 cursor-pointer shadow-sm group"
-                title="Ver videos explicativos de la plataforma"
-              >
-                <PlayCircle className="w-3.5 h-3.5 text-[#00FF85] group-hover:scale-110 transition-transform" />
-                <span>Ver tutorial</span>
-              </button>
 
               {/* ROLE SPECIFIC VIEW: ADMIN (Campaña Comunal, Municipal, Departamental) */}
               <div
@@ -993,38 +855,11 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
               >
                 {/* Módulo Simplificado de Entrevistadores: Enlace en Espera y Lista Activa */}
                 <ModuloEntrevistadores
-                  tipoPlan={licenseData.title}
+                  sessionToken={sessionToken}
+                  tipoPlan={planTitle}
                   limiteCupos={currentPlan.maxInterviewers}
                   onNavigateToJoin={onNavigateToJoin}
                 />
-              </div>
-
-              {/* ROLE SPECIFIC VIEW: FREE PLAN */}
-              <div
-                id="perfil-free-section"
-                style={{ display: isFree ? 'block' : 'none' }}
-                className="mt-3 space-y-3"
-              >
-                <div className="p-3 bg-[#111111] border border-[#333333] rounded-sm">
-                  <div className="text-[10px] font-mono uppercase text-[#888888] mb-1">
-                    Estado de Suscripción
-                  </div>
-                  <div className="text-sm font-bold text-[#FFFFFF]">Plan Básico (Free)</div>
-                  <div className="text-[11px] text-[#888888] mt-1 font-mono">
-                    Límite estricto de 100 pines geográficos propios. Publicidad activa. Sin gestión de equipo de encuestadores.
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => {
-                    setIsProfileOpen(false);
-                    onOpenUpgradeModal();
-                  }}
-                  className="w-full py-2.5 px-3 bg-[#FFFFFF] text-[#000000] hover:bg-[#e5e5e5] text-xs font-mono uppercase tracking-wider font-bold transition-all rounded-sm flex items-center justify-center gap-2 cursor-pointer shadow-md"
-                >
-                  <Crown className="w-3.5 h-3.5 text-[#D4AF37]" />
-                  <span>Mejorar Plan (Plan Premium)</span>
-                </button>
               </div>
 
               {/* ROLE SPECIFIC VIEW: ENCUESTADOR */}
@@ -1096,6 +931,7 @@ export const VotalityNavbar: React.FC<VotalityNavbarProps> = ({
         activeInterviewersCount={activeInterviewersCount}
         maxInterviewers={currentPlan.maxInterviewers}
         onNavigateToJoin={onNavigateToJoin}
+        sessionToken={sessionToken}
       />
     </header>
   );

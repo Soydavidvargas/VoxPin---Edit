@@ -4,6 +4,8 @@ Includes Spatial Validation for Survey Pins strictly restricted to Colombia
 and Dynamic Survey Template (`Plantilla`) Serialization for Web Admin & Android Mobile.
 """
 
+from math import isfinite
+
 from rest_framework import serializers
 from .models import (
     SurveyRecord,
@@ -12,6 +14,47 @@ from .models import (
     DEFAULT_HABEAS_DATA_LEY_1581,
     normalizar_campos_plantilla,
 )
+
+
+class SurveyInputSerializer(serializers.Serializer):
+    nombre_completo = serializers.CharField(max_length=200)
+    cedula = serializers.CharField(max_length=32, required=False, allow_blank=True, default='')
+    direccion = serializers.CharField(max_length=250)
+    lat = serializers.FloatField(min_value=COLOMBIA_BBOX['min_lat'], max_value=COLOMBIA_BBOX['max_lat'])
+    lng = serializers.FloatField(min_value=COLOMBIA_BBOX['min_lon'], max_value=COLOMBIA_BBOX['max_lon'])
+    answers = serializers.DictField(required=False, default=dict)
+    plantilla_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    habeas_data_aceptado = serializers.BooleanField(required=False, default=False)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, dict):
+            return super().to_internal_value(data)
+        normalized = dict(data)
+        aliases = {
+            'nombre_completo': ('name', 'respondent_name'),
+            'direccion': ('address', 'residential_address'),
+            'lat': ('latitude',),
+            'lng': ('longitude',),
+            'answers': ('respuestas_personalizadas',),
+            'plantilla_id': ('plantillaId',),
+            'habeas_data_aceptado': ('habeasDataAceptado',),
+        }
+        for field, alternatives in aliases.items():
+            if field not in normalized:
+                for alternative in alternatives:
+                    if alternative in data:
+                        normalized[field] = data[alternative]
+                        break
+
+        answers = normalized.get('answers')
+        if isinstance(answers, dict) and not normalized.get('cedula') and 'cedula' in answers:
+            normalized['cedula'] = answers['cedula']
+        return super().to_internal_value(normalized)
+
+    def validate(self, attrs):
+        if not isfinite(attrs['lat']) or not isfinite(attrs['lng']):
+            raise serializers.ValidationError('Las coordenadas deben ser valores numéricos finitos.')
+        return attrs
 
 
 class PlantillaCampoSerializer(serializers.Serializer):

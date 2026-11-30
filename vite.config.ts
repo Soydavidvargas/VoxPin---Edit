@@ -3,11 +3,12 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import { defineConfig } from 'vite';
 import { authApiPlugin } from './src/server/authApiPlugin.ts';
+import { wompiApiPlugin } from './src/server/wompiPlugin.ts';
 
 export default defineConfig(() => {
   return {
     base: process.env.VITE_CDN_URL || '/',
-    plugins: [react(), tailwindcss(), authApiPlugin()],
+    plugins: [react(), tailwindcss(), authApiPlugin(), wompiApiPlugin()],
     resolve: {
       alias: {
         '@': path.resolve(process.cwd(), '.'),
@@ -45,6 +46,7 @@ export default defineConfig(() => {
     server: {
       headers: {
         'Cache-Control': 'no-cache',
+        'Referrer-Policy': 'no-referrer',
       },
       proxy: {
         '/api': {

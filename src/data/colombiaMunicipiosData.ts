@@ -3,7 +3,7 @@
  * Generado con coordenadas geográficas centroides (WGS84) y códigos DANE.
  */
 
-import { GeoSearchResult } from './colombiaTerritoryData';
+import type { GeoSearchResult } from './colombiaTerritoryData';
 
 export const COLOMBIA_MUNICIPIOS: GeoSearchResult[] = [
   {

@@ -321,7 +321,7 @@ export const VotalityPinDetailDrawer: React.FC<VotalityPinDetailDrawerProps> = (
   return (
     <div
       id="pin-detail-drawer"
-      className="absolute top-4 right-4 z-30 w-full max-w-sm sm:max-w-md bg-[#000000] border-2 border-[#FFFFFF] shadow-[0_12px_40px_rgba(0,0,0,0.95)] rounded-sm flex flex-col max-h-[calc(100vh-2rem)] overflow-hidden font-sans select-none animate-in fade-in slide-in-from-right-4 duration-200"
+      className="absolute top-4 right-4 z-40 w-full max-w-sm sm:max-w-md bg-[#000000] border-2 border-[#FFFFFF] shadow-[0_12px_40px_rgba(0,0,0,0.95)] rounded-sm flex flex-col max-h-[calc(100vh-2rem)] overflow-hidden font-sans select-none animate-in fade-in slide-in-from-right-4 duration-200"
     >
       {/* Drawer Top Header */}
       <div className="p-3.5 bg-[#0a0a0a] border-b border-[#262626] flex items-center justify-between gap-3">
@@ -351,7 +351,7 @@ export const VotalityPinDetailDrawer: React.FC<VotalityPinDetailDrawerProps> = (
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 bg-[#141414] hover:bg-[#262626] text-[#888888] hover:text-[#FFFFFF] rounded-xs transition-colors cursor-pointer"
+            className="p-1.5 bg-[#1a1a1a] hover:bg-white text-white hover:text-black border border-[#3a3a3a] rounded-xs transition-colors cursor-pointer"
             title="Cerrar panel de información"
           >
             <X className="w-4 h-4" />
