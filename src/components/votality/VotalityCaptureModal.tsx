@@ -15,8 +15,11 @@ import {
   Building,
   Search,
   Sparkles,
+  EyeOff,
+  ShieldCheck,
 } from 'lucide-react';
-import { CensusSectorData, FormField, SurveyRecord } from '../../types/votality';
+import { CensusSectorData, FormField, SurveyRecord, SurveyTemplate } from '../../types/votality';
+import { DEFAULT_HABEAS_DATA_TEXT } from '../../data/votalityMock';
 import {
   COLOMBIA_DEPARTAMENTOS,
   COLOMBIA_MUNICIPIOS,
@@ -75,8 +78,10 @@ const createDraggableMiniPinIcon = (precision: PrecisionLevel = 'EXACTA') => {
 
 interface VotalityCaptureModalProps {
   fields: FormField[];
+  templates?: SurveyTemplate[];
+  activeTemplateId?: string;
   activeSector?: CensusSectorData;
-  onSaveSurvey: (newSurvey: Omit<SurveyRecord, 'id' | 'createdAt'>) => void;
+  onSaveSurvey: (newSurvey: Omit<SurveyRecord, 'id' | 'createdAt'>, plantillaId?: string) => void | Promise<void>;
   onClose: () => void;
   surveyorName: string;
   surveyorId: string;
@@ -107,6 +112,8 @@ function splitColombianAddressToInputs(addrText: string): { tipo: string; num: s
 
 export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
   fields,
+  templates,
+  activeTemplateId,
   activeSector,
   onSaveSurvey,
   onClose,
@@ -116,6 +123,52 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
   initialLng,
   initialAddress,
 }) => {
+  // Selector dinámico de plantilla creada
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(() => {
+    if (activeTemplateId) return activeTemplateId;
+    const active = (templates || []).find((t) => t.activa);
+    return active ? active.id : (templates && templates[0] ? templates[0].id : '');
+  });
+
+  const selectedTemplate = useMemo(() => {
+    return (templates || []).find((t) => t.id === selectedTemplateId) || (templates && templates[0]) || null;
+  }, [templates, selectedTemplateId]);
+
+  // Sincronizar plantilla seleccionada si cambia activeTemplateId o templates
+  useEffect(() => {
+    if (activeTemplateId) {
+      setSelectedTemplateId(activeTemplateId);
+    } else if (templates && templates.length > 0 && !templates.some((t) => t.id === selectedTemplateId)) {
+      const active = templates.find((t) => t.activa);
+      setSelectedTemplateId(active ? active.id : templates[0].id);
+    }
+  }, [activeTemplateId, templates]);
+
+  // Campos efectivos provenientes de la plantilla seleccionada o fallback a props
+  const effectiveFields: FormField[] = useMemo(() => {
+    if (selectedTemplate?.campos && selectedTemplate.campos.length > 0) {
+      return selectedTemplate.campos;
+    }
+    return fields || [];
+  }, [selectedTemplate, fields]);
+
+  // Cédula de Ciudadanía nativa
+  const [cedula, setCedula] = useState('');
+  const cedulaField = useMemo(() => {
+    return effectiveFields.find((f) => f.id === 'cedula');
+  }, [effectiveFields]);
+  const isCedulaRequired = Boolean(cedulaField?.obligatorio ?? cedulaField?.required ?? true);
+  const isCedulaValid = !isCedulaRequired || cedula.trim().length >= 4;
+
+  // Cláusula legal de Habeas Data (Ley 1581) de la plantilla
+  const habeasDataTexto = useMemo(() => {
+    return (
+      selectedTemplate?.clausula_habeas_data ||
+      selectedTemplate?.habeasData?.textoLegal ||
+      DEFAULT_HABEAS_DATA_TEXT
+    );
+  }, [selectedTemplate]);
+  const [habeasDataAceptado, setHabeasDataAceptado] = useState(false);
   // Datos Personales del Encuestado (Dividido en Primer Nombre, Segundo Nombre, Primer Apellido, Segundo Apellido y Alias)
   const [primerNombre, setPrimerNombre] = useState('');
   const [segundoNombre, setSegundoNombre] = useState('');
@@ -287,10 +340,17 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
   // Respuestas dinámicas
   const [customAnswers, setCustomAnswers] = useState<Record<string, any>>({});
 
-  // Preguntas personalizadas adicionales (excluyendo los dos campos fijos base: Nombre y Dirección)
+  // Preguntas personalizadas adicionales de la plantilla (excluyendo los 3 campos nativos: nombre, cedula, direccion)
   const customFields = useMemo(() => {
-    return (fields || []).filter((f) => !f.isDefault && f.id !== 'nombre' && f.id !== 'direccion');
-  }, [fields]);
+    return effectiveFields.filter(
+      (f) =>
+        !f.isDefault &&
+        !f.nativo &&
+        f.id !== 'nombre' &&
+        f.id !== 'cedula' &&
+        f.id !== 'direccion'
+    );
+  }, [effectiveFields]);
 
   // Coordenadas y Estado del Pin (Centrado inicial en el sector activo en el mapa)
   const [lat, setLat] = useState<number>(() => initialCoordLat);
@@ -299,15 +359,24 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
   const [fuenteUbicacion, setFuenteUbicacion] = useState<'gps' | 'direccion' | 'ajuste_manual'>('direccion');
   const isUbicacionValida = isDireccionValid || isGpsMarked || fuenteUbicacion === 'gps' || fuenteUbicacion === 'ajuste_manual';
 
-  // Validación estricta: Todas las preguntas personalizadas deben ser respondidas
+  // Validación estricta: preguntas obligatorias y Habeas Data
   const areCustomFieldsValid = useMemo(() => {
     return customFields.every((f) => {
+      const isReq = Boolean(f.obligatorio ?? f.required);
+      if (!isReq) return true;
       const val = customAnswers[f.id];
-      return val !== undefined && val !== null && String(val).trim() !== '';
+      if (val === undefined || val === null) return false;
+      if (Array.isArray(val)) return val.length > 0;
+      return String(val).trim() !== '';
     });
   }, [customFields, customAnswers]);
 
-  const isFormCompletelyValid = isNombreValid && isUbicacionValida && areCustomFieldsValid;
+  const isFormCompletelyValid =
+    isNombreValid &&
+    isCedulaValid &&
+    isUbicacionValida &&
+    areCustomFieldsValid &&
+    habeasDataAceptado;
 
   // Estado del Motor en Cascada (Pasos 2, 3 y 4)
   const [isGeocoding, setIsGeocoding] = useState(false);
@@ -708,28 +777,35 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
           (resolvedBarrio ? `Barrio ${resolvedBarrio}, ${resolvedMun}` : `${resolvedMun}, ${resolvedDep}`) ||
           `Ubicación GPS (${finalLat.toFixed(6)}, ${finalLng.toFixed(6)})`;
 
-        // 2. VERIFICACIÓN DE PREGUNTAS PERSONALIZADAS:
-        // Regla estricta: Al activar mi ubicación, NO se guardará automáticamente hasta que
-        // TODAS las preguntas personalizadas de la encuesta también se hayan respondido.
+        // 2. VERIFICACIÓN DE PREGUNTAS PERSONALIZADAS Y HABEAS DATA:
         const pendingCustomQuestions = customFields.filter((f) => {
+          const isReq = Boolean(f.obligatorio ?? f.required);
+          if (!isReq) return false;
           const val = customAnswers[f.id];
-          return val === undefined || val === null || String(val).trim() === '';
+          if (val === undefined || val === null) return true;
+          if (Array.isArray(val)) return val.length === 0;
+          return String(val).trim() === '';
         });
 
-        const canAutoSave = customFields.length === 0 || pendingCustomQuestions.length === 0;
+        const canAutoSave =
+          isCedulaValid &&
+          habeasDataAceptado &&
+          (customFields.length === 0 || pendingCustomQuestions.length === 0);
 
         if (canAutoSave) {
           // Mapeo legible de preguntas y etiquetas
           const questionLabelsMap: Record<string, string> = {};
-          (fields || []).forEach((f) => {
+          (effectiveFields || []).forEach((f) => {
             questionLabelsMap[f.id] = f.label;
           });
 
           // GUARDADO AUTOMÁTICO INMEDIATO:
           // Se guarda la encuesta automáticamente y se coloca el PIN en la ubicación precisa del usuario
           onSaveSurvey({
-            campaignId: 'camp-votality-2026',
+            campaignId: selectedTemplate?.campanaId || 'camp-votality-2026',
+            plantillaId: selectedTemplate?.id || null,
             name: fullPersonName,
+            cedula: cedula.trim(),
             address: finalFormattedAddress,
             lat: finalLat,
             lng: finalLng,
@@ -746,9 +822,11 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
             barrio: resolvedBarrio?.trim() || '',
             departamento: resolvedDep,
             municipio: resolvedMun,
+            habeasDataAceptado,
             questionLabels: questionLabelsMap,
             answers: {
               nombre: fullPersonName,
+              cedula: cedula.trim(),
               primer_nombre: primerNombre.trim(),
               segundo_nombre: segundoNombre.trim(),
               primer_apellido: primerApellido.trim(),
@@ -763,16 +841,21 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
               complemento: complemento.trim(),
               fuente_ubicacion: 'gps',
               nivel_precision: 'EXACTA',
+              habeas_data_aceptado: habeasDataAceptado,
               ...customAnswers,
             },
-          });
+          }, selectedTemplate?.id);
 
           onClose();
         } else {
-          // Si faltan preguntas personalizadas por responder:
-          // NO se guarda automáticamente. Se fija la ubicación precisa satelital y se orienta al usuario para responderlas.
+          // Si faltan datos o autorización de Habeas Data:
+          // Se fija la ubicación precisa satelital y se orienta al usuario para completar el formulario.
           setErrorMsg(
-            `✓ Ubicación satelital fijada con precisión. Por favor responde las preguntas personalizadas (${pendingCustomQuestions.length} pendiente${pendingCustomQuestions.length > 1 ? 's' : ''}) para guardar la encuesta.`
+            !habeasDataAceptado
+              ? '✓ Ubicación satelital fijada. Marca la casilla de Habeas Data para habilitar el guardado.'
+              : !isCedulaValid
+              ? '✓ Ubicación satelital fijada. Ingresa la Cédula de Ciudadanía para guardar.'
+              : `✓ Ubicación satelital fijada. Responde las preguntas obligatorias pendientes (${pendingCustomQuestions.length}) para guardar.`
           );
           setTimeout(() => {
             const customSection = document.getElementById('seccion-preguntas-personalizadas');
@@ -811,22 +894,45 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
       return;
     }
 
+    // Validación Cédula de Ciudadanía si es obligatoria
+    if (isCedulaRequired && !cedula.trim()) {
+      setErrorMsg('Es obligatorio ingresar la Cédula de Ciudadanía del encuestado para esta plantilla.');
+      const cedulaInput = document.getElementById('input-cedula-ciudadania');
+      if (cedulaInput) cedulaInput.focus();
+      return;
+    }
+
+    // Validación Cláusula Habeas Data Ley 1581
+    if (!habeasDataAceptado) {
+      setErrorMsg('Debes aceptar la Cláusula de Habeas Data (Ley 1581 de 2012) marcando la casilla de autorización antes de guardar.');
+      const chk = document.getElementById('chk-habeas-data-captura');
+      if (chk) chk.focus();
+      return;
+    }
+
     // Solo se exige escribir dirección manual si NO se ha fijado la ubicación por GPS
     if (!isGpsMarked && fuenteUbicacion !== 'gps' && !numeroVia.trim()) {
       setErrorMsg('Debes ingresar la dirección del encuestado o presionar "Marcar Mi Ubicación (GPS Satelital)".');
       return;
     }
 
-    // Validar preguntas personalizadas de la encuesta
+    // Validar preguntas personalizadas obligatorias de la plantilla
     for (const field of customFields) {
-      const val = customAnswers[field.id];
-      if (val === undefined || val === null || String(val).trim() === '') {
-        setErrorMsg(`La pregunta personalizada "${field.label}" debe ser respondida para guardar la encuesta.`);
-        const customSection = document.getElementById('seccion-preguntas-personalizadas');
-        if (customSection) {
-          customSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const isReq = Boolean(field.obligatorio ?? field.required);
+      if (isReq) {
+        const val = customAnswers[field.id];
+        const isBlank =
+          val === undefined ||
+          val === null ||
+          (Array.isArray(val) ? val.length === 0 : String(val).trim() === '');
+        if (isBlank) {
+          setErrorMsg(`La pregunta personalizada "${field.label}" debe ser respondida para guardar la encuesta.`);
+          const customSection = document.getElementById('seccion-preguntas-personalizadas');
+          if (customSection) {
+            customSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+          return;
         }
-        return;
       }
     }
 
@@ -851,13 +957,15 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
 
     // Mapeo legible de preguntas y etiquetas
     const questionLabelsMap: Record<string, string> = {};
-    (fields || []).forEach((f) => {
+    (effectiveFields || []).forEach((f) => {
       questionLabelsMap[f.id] = f.label;
     });
 
     onSaveSurvey({
-      campaignId: 'camp-votality-2026',
+      campaignId: selectedTemplate?.campanaId || 'camp-votality-2026',
+      plantillaId: selectedTemplate?.id || null,
       name: fullPersonName,
+      cedula: cedula.trim(),
       address: fullFormattedAddress,
       lat,
       lng,
@@ -874,9 +982,11 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
       barrio: barrio.trim(),
       departamento,
       municipio,
+      habeasDataAceptado,
       questionLabels: questionLabelsMap,
       answers: {
         nombre: fullPersonName,
+        cedula: cedula.trim(),
         primer_nombre: primerNombre.trim(),
         segundo_nombre: segundoNombre.trim(),
         primer_apellido: primerApellido.trim(),
@@ -891,9 +1001,10 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
         complemento: complemento.trim(),
         fuente_ubicacion: fuenteUbicacion,
         nivel_precision: precisionFinal,
+        habeas_data_aceptado: habeasDataAceptado,
         ...customAnswers,
       },
-    });
+    }, selectedTemplate?.id);
 
     onClose();
   };
@@ -924,22 +1035,68 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/90 backdrop-blur-md font-sans select-none">
       <div className="bg-[#000000] border border-[#FFFFFF] w-full max-w-5xl rounded-sm shadow-2xl flex flex-col max-h-[96vh] overflow-hidden">
-        {/* Header */}
-        <div className="p-3.5 border-b border-[#262626] flex items-center justify-between">
-          <div>
-            <div className="text-[10px] font-mono uppercase tracking-widest text-[#888888]">
-              REGISTRO DE ENCUESTADO · GEORREFERENCIACIÓN COLOMBIA
+        {/* Header con Selector Dinámico de Plantillas */}
+        <div className="p-3.5 border-b border-[#262626] flex flex-wrap items-center justify-between gap-3 bg-[#050505]">
+          <div className="flex items-center gap-3">
+            <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse" />
+            <div>
+              <div className="text-[10px] font-mono uppercase tracking-widest text-[#888888]">
+                REGISTRO EN LA NUBE · ADMINISTRADOR DIRECTIVO
+              </div>
+              <h2 className="text-sm sm:text-base font-bold text-[#FFFFFF]">
+                Nueva Encuesta Georreferenciada
+              </h2>
             </div>
-            <h2 className="text-base font-bold text-[#FFFFFF] mt-0.5">
-              Captura Territorial con Confirmación de Pin
-            </h2>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-[#888888] hover:text-[#FFFFFF] hover:bg-[#1a1a1a] rounded-sm transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          <div className="flex items-center gap-3">
+            {/* Selector desplegable de todas las plantillas de la campaña */}
+            {templates && templates.length > 0 && (
+              <div className="flex items-center gap-2 bg-[#111111] border border-[#333333] px-2.5 py-1 rounded-sm">
+                <span className="text-[10px] font-mono text-[#888888] uppercase font-bold">
+                  Plantilla:
+                </span>
+                <select
+                  id="select-plantilla-captura"
+                  value={selectedTemplateId}
+                  onChange={(e) => {
+                    setSelectedTemplateId(e.target.value);
+                    setCustomAnswers({});
+                  }}
+                  className="bg-black text-white text-xs font-mono border-0 focus:outline-none cursor-pointer py-0.5"
+                >
+                  {templates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.nombre} {tpl.activa ? '★ (ACTIVA)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 text-[#888888] hover:text-[#FFFFFF] hover:bg-[#1a1a1a] rounded-sm transition-colors cursor-pointer"
+              title="Cerrar ventana"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Barra Informativa: Responsabilidades y Alcance de la Plantilla */}
+        <div className="px-4 py-2 bg-[#0c0c0c] border-b border-[#222222] flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] font-mono">
+          <div className="flex items-center gap-2">
+            <span className="text-emerald-400 font-bold uppercase text-[10px] bg-emerald-950/70 border border-emerald-500/40 px-1.5 py-0.2 rounded-xs">
+              {selectedTemplate?.activa ? 'Plantilla Activa' : 'Plantilla Seleccionada'}
+            </span>
+            <span className="text-white font-bold">{selectedTemplate?.nombre || 'Plantilla Territorial'}</span>
+          </div>
+          <div className="text-[#999999] truncate sm:max-w-md" title={selectedTemplate?.responsabilidades}>
+            <span className="text-[#cccccc] font-semibold">Responsabilidades:</span>{' '}
+            {selectedTemplate?.responsabilidades || 'Recolección oficial en campo y custodia de datos por el Administrador.'}
+          </div>
         </div>
 
         {/* Form Body Split (Izquierda Formulario, Derecha Mini-Mapa de Confirmación) */}
@@ -958,12 +1115,16 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                 />
                 <span className="text-[#cccccc] text-[11px] leading-snug">
                   {isFormCompletelyValid
-                    ? '✓ Datos, ubicación satelital y preguntas listos para guardar el PIN en el mapa'
+                    ? '✓ Datos personales, ubicación satelital y Habeas Data listos para guardar el PIN en la nube'
                     : !isNombreValid
-                    ? 'Es obligatorio colocar Primer Nombre y Primer Apellido para ubicar y confirmar el PIN'
+                    ? 'Es obligatorio colocar Primer Nombre y Primer Apellido'
+                    : !isCedulaValid
+                    ? 'Es obligatorio ingresar la Cédula de Ciudadanía para esta plantilla'
                     : !isUbicacionValida
                     ? 'Nombre listo. Pulsa "Marcar Mi Ubicación (GPS Satelital)" o ingresa la dirección para ubicar el PIN.'
-                    : `Faltan responder las preguntas personalizadas obligatorias (${customFields.filter((f) => !customAnswers[f.id] || String(customAnswers[f.id]).trim() === '').length} pendientes)`}
+                    : !habeasDataAceptado
+                    ? 'Marca la casilla obligatoria de Habeas Data (Ley 1581) para habilitar el guardado'
+                    : `Faltan responder preguntas personalizadas obligatorias (${customFields.filter((f) => (f.obligatorio ?? f.required) && (!customAnswers[f.id] || String(customAnswers[f.id]).trim() === '')).length} pendientes)`}
                 </span>
               </div>
             </div>
@@ -971,7 +1132,7 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
             {/* Datos Personales del Encuestado con marco dinámico en ROJO / VERDE */}
             <div
               className={`p-3 rounded-sm transition-all space-y-2.5 ${
-                isNombreValid
+                isNombreValid && isCedulaValid
                   ? 'border-2 border-emerald-500 bg-emerald-950/20 shadow-[0_0_12px_rgba(16,185,129,0.12)]'
                   : 'border-2 border-red-500 bg-red-950/20 shadow-[0_0_12px_rgba(239,68,68,0.12)]'
               }`}
@@ -980,13 +1141,13 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                 <label className="block font-mono text-[11px] font-bold text-white tracking-wide">
                   DATOS PERSONALES DEL ENCUESTADO <span className="text-red-400">*</span>
                 </label>
-                {isNombreValid ? (
+                {isNombreValid && isCedulaValid ? (
                   <span className="text-[10px] font-mono font-bold text-emerald-400 flex items-center gap-1">
                     ✓ Completado
                   </span>
                 ) : (
                   <span className="text-[10px] font-mono font-bold text-red-400 flex items-center gap-1">
-                    ⚠ Obligatorio: Primer Nombre y Apellido
+                    ⚠ Obligatorio: Nombres y Cédula
                   </span>
                 )}
               </div>
@@ -1061,7 +1222,34 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                 </div>
               </div>
 
-              {/* Fila 3: Alias / Apodo (Opcional) */}
+              {/* Fila 3: Cédula de Ciudadanía nativa con indicador de censura */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-mono text-[10px] font-bold text-[#dddddd]">
+                    Cédula de Ciudadanía {isCedulaRequired && <span className="text-red-400 font-black">*</span>}
+                  </label>
+                  {cedulaField?.censurado && (
+                    <span className="text-[9px] text-amber-300 flex items-center gap-1 font-mono font-normal bg-amber-950/60 border border-amber-500/40 px-1.5 py-0.2 rounded-xs">
+                      <EyeOff className="w-2.5 h-2.5" /> Censura Activa (ej: 1.075.***.***)
+                    </span>
+                  )}
+                </div>
+                <input
+                  id="input-cedula-ciudadania"
+                  type="text"
+                  required={isCedulaRequired}
+                  value={cedula}
+                  onChange={(e) => setCedula(e.target.value.replace(/[^0-9]/g, ''))}
+                  placeholder="Ej: 1075234567"
+                  className={`w-full bg-[#111111] text-white p-2 border rounded-sm text-xs font-mono focus:outline-none transition-colors ${
+                    isCedulaValid
+                      ? 'border-emerald-500/80 focus:border-emerald-400'
+                      : 'border-red-500/80 focus:border-red-400 placeholder:text-red-300/40'
+                  }`}
+                />
+              </div>
+
+              {/* Fila 4: Alias / Apodo (Opcional) */}
               <div>
                 <label className="block font-mono text-[10px] text-[#888888] mb-1">
                   Alias / Apodo <span className="text-[#666666] text-[9px]">(Opcional)</span>
@@ -1393,7 +1581,11 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
 
                 {customFields.map((field, idx) => {
                   const val = customAnswers[field.id];
-                  const isMissing = val === undefined || val === '' || val === null;
+                  const isMandatory = Boolean(field.obligatorio ?? field.required);
+                  const isMissing = isMandatory && (val === undefined || val === '' || val === null);
+                  const isFieldCensored = Boolean(field.censurado ?? field.censurar);
+                  const fieldOptions = field.opciones || field.options || ['Opción A', 'Opción B'];
+                  const fType = field.tipo || field.type || 'text';
 
                   return (
                     <div
@@ -1408,15 +1600,28 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                         <label className="font-mono text-xs font-bold text-white flex items-center gap-1.5">
                           <span className="text-[#00FF85]">#{idx + 1}</span>
                           <span>{field.label}</span>
-                          <span className="text-red-500">*</span>
+                          {isMandatory && <span className="text-red-500">*</span>}
                         </label>
-                        <span className="text-[9px] font-mono uppercase text-red-400 bg-red-950/50 px-2 py-0.5 rounded border border-red-800/50 font-bold">
-                          ▲ Obligatorio
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {isFieldCensored && (
+                            <span className="text-[9px] font-mono text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-600/40 font-bold flex items-center gap-1">
+                              <EyeOff className="w-2.5 h-2.5" /> Censurado
+                            </span>
+                          )}
+                          {isMandatory ? (
+                            <span className="text-[9px] font-mono uppercase text-red-400 bg-red-950/50 px-2 py-0.5 rounded border border-red-800/50 font-bold">
+                              ▲ Obligatorio
+                            </span>
+                          ) : (
+                            <span className="text-[9px] font-mono text-[#888888] bg-[#141414] px-1.5 py-0.5 rounded border border-[#2a2a2a]">
+                              Opcional
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       {/* Campo de Texto Abierto */}
-                      {field.type === 'text' && (
+                      {fType === 'text' && (
                         <input
                           type="text"
                           value={val || ''}
@@ -1432,7 +1637,7 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                       )}
 
                       {/* Campo Numérico */}
-                      {field.type === 'number' && (
+                      {fType === 'number' && (
                         <input
                           type="number"
                           value={val !== undefined ? val : ''}
@@ -1447,8 +1652,23 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                         />
                       )}
 
-                      {/* Campo Opción Múltiple (Select / Chips) */}
-                      {field.type === 'select' && (
+                      {/* Campo Fecha */}
+                      {fType === 'date' && (
+                        <input
+                          type="date"
+                          value={val || ''}
+                          onChange={(e) =>
+                            setCustomAnswers((prev) => ({
+                              ...prev,
+                              [field.id]: e.target.value,
+                            }))
+                          }
+                          className="w-full bg-[#111111] border border-[#333333] focus:border-[#FFFFFF] px-3 py-2 text-xs text-white rounded-sm outline-none transition-colors font-mono cursor-pointer"
+                        />
+                      )}
+
+                      {/* Campo Lista Desplegable (Select) */}
+                      {fType === 'select' && (
                         <div className="space-y-1.5">
                           <select
                             value={val !== undefined ? String(val) : ''}
@@ -1458,12 +1678,12 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                                 [field.id]: e.target.value,
                               }))
                             }
-                            className="w-full bg-[#111111] border border-[#333333] text-white px-3 py-2 text-xs font-mono rounded-sm focus:border-[#FFFFFF] outline-none"
+                            className="w-full bg-[#111111] border border-[#333333] text-white px-3 py-2 text-xs font-mono rounded-sm focus:border-[#FFFFFF] outline-none cursor-pointer"
                           >
                             <option value="" className="bg-[#111111] text-[#888888]">
                               -- Seleccione una opción --
                             </option>
-                            {(field.options || ['Opción A', 'Opción B']).map((opt) => (
+                            {fieldOptions.map((opt) => (
                               <option key={opt} value={opt} className="bg-[#111111] text-white">
                                 {opt}
                               </option>
@@ -1471,7 +1691,7 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                           </select>
 
                           <div className="flex flex-wrap gap-1.5 pt-1">
-                            {(field.options || ['Opción A', 'Opción B']).map((opt) => {
+                            {fieldOptions.map((opt) => {
                               const isSelected = val === opt;
                               return (
                                 <button
@@ -1497,8 +1717,92 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                         </div>
                       )}
 
+                      {/* Campo Selección Única (Radio) */}
+                      {fType === 'radio' && (
+                        <div className="space-y-1.5 pt-1">
+                          {fieldOptions.map((opt) => {
+                            const isChecked = val === opt;
+                            return (
+                              <label
+                                key={opt}
+                                onClick={() =>
+                                  setCustomAnswers((prev) => ({
+                                    ...prev,
+                                    [field.id]: opt,
+                                  }))
+                                }
+                                className={`flex items-center gap-2.5 p-2 rounded-xs border cursor-pointer transition-all ${
+                                  isChecked
+                                    ? 'bg-white text-black border-white font-bold shadow-sm'
+                                    : 'bg-[#141414] text-[#cccccc] border-[#333333] hover:border-[#666666]'
+                                }`}
+                              >
+                                <input
+                                  type="radio"
+                                  name={`radio_${field.id}`}
+                                  value={opt}
+                                  checked={isChecked}
+                                  onChange={() =>
+                                    setCustomAnswers((prev) => ({
+                                      ...prev,
+                                      [field.id]: opt,
+                                    }))
+                                  }
+                                  className="accent-black w-3.5 h-3.5 cursor-pointer"
+                                />
+                                <span className="text-xs font-mono">{opt}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Campo Opción Múltiple (Checkbox / Casillas que guardan arreglo) */}
+                      {fType === 'checkbox' && (
+                        <div className="space-y-1.5 pt-1">
+                          {fieldOptions.map((opt) => {
+                            const currentList: string[] = Array.isArray(val)
+                              ? val
+                              : typeof val === 'string' && val.length > 0
+                              ? val.split(', ')
+                              : [];
+                            const isChecked = currentList.includes(opt);
+                            return (
+                              <label
+                                key={opt}
+                                className={`flex items-center gap-2.5 p-2 rounded-xs border cursor-pointer transition-all ${
+                                  isChecked
+                                    ? 'bg-[#003820] text-[#00FF85] border-[#00FF85]/60 font-bold shadow-sm'
+                                    : 'bg-[#141414] text-[#cccccc] border-[#333333] hover:border-[#666666]'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  value={opt}
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    let nextList: string[];
+                                    if (e.target.checked) {
+                                      nextList = [...currentList, opt];
+                                    } else {
+                                      nextList = currentList.filter((x) => x !== opt);
+                                    }
+                                    setCustomAnswers((prev) => ({
+                                      ...prev,
+                                      [field.id]: nextList,
+                                    }));
+                                  }}
+                                  className="accent-[#00FF85] w-3.5 h-3.5 cursor-pointer"
+                                />
+                                <span className="text-xs font-mono">{opt}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       {/* Campo Booleano (Sí / No) */}
-                      {field.type === 'boolean' && (
+                      {fType === 'boolean' && (
                         <div className="flex gap-2">
                           <button
                             type="button"
@@ -1539,6 +1843,44 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                 })}
               </div>
             )}
+
+            {/* Cláusula Legal Obligatoria de Habeas Data (Ley 1581 de 2012) */}
+            <div className="p-3.5 bg-[#0a0a0a] border border-[#2a2a2a] rounded-sm space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-mono font-bold text-white uppercase tracking-wider">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Protección de Datos (Habeas Data - Ley 1581)</span>
+                </div>
+                <span className="text-[9px] font-mono uppercase text-emerald-400 bg-emerald-950/60 border border-emerald-500/40 px-1.5 py-0.2 rounded-xs font-bold">
+                  Cláusula Obligatoria
+                </span>
+              </div>
+
+              <div className="p-2.5 bg-[#050505] border border-[#1f1f1f] rounded-xs text-[11px] font-sans text-[#aaaaaa] max-h-24 overflow-y-auto leading-relaxed select-none">
+                {habeasDataTexto}
+              </div>
+
+              <label className="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  id="chk-habeas-data-captura"
+                  checked={habeasDataAceptado}
+                  onChange={(e) => setHabeasDataAceptado(e.target.checked)}
+                  className="mt-0.5 accent-emerald-500 w-4 h-4 cursor-pointer"
+                  required
+                />
+                <span className="font-mono text-xs text-[#dddddd] leading-snug">
+                  <strong className="text-white">Acepto la cláusula de Habeas Data</strong> y autorizo el tratamiento y custodia de los datos conforme a la Ley 1581 de 2012. <span className="text-red-400">*</span>
+                </span>
+              </label>
+
+              {!habeasDataAceptado && (
+                <p className="text-[10px] font-mono text-amber-400 flex items-center gap-1">
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  Bloqueo activo: Debes marcar la casilla para habilitar el guardado de la encuesta.
+                </p>
+              )}
+            </div>
           </div>
 
           {/* Panel Derecho: Mini-Mapa de Confirmación Obligatoria (Paso 5) */}
@@ -1738,11 +2080,15 @@ export const VotalityCaptureModal: React.FC<VotalityCaptureModalProps> = ({
                 title={
                   !isNombreValid
                     ? 'Es obligatorio colocar Primer Nombre y Primer Apellido de la persona'
+                    : !isCedulaValid
+                    ? 'Es obligatorio ingresar la Cédula de Ciudadanía'
                     : !isUbicacionValida
                     ? 'Falta marcar ubicación GPS o ingresar dirección'
                     : !areCustomFieldsValid
-                    ? 'Es obligatorio responder todas las preguntas personalizadas para guardar el PIN'
-                    : 'Guardar encuesta y viajar inmediatamente a su pin en el mapa'
+                    ? 'Es obligatorio responder todas las preguntas requeridas para guardar'
+                    : !habeasDataAceptado
+                    ? 'Debes marcar la casilla obligatoria de Habeas Data (Ley 1581)'
+                    : 'Guardar encuesta en la nube y ver PIN en mapa'
                 }
               >
                 <MapPin className="w-3.5 h-3.5" />

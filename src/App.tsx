@@ -45,18 +45,45 @@ const TermsPage = lazy(() =>
 
 /**
  * Componente de Protección de Rutas:
- * Asegura que el panel del Mapa SIG sea accesible únicamente si el usuario está autenticado.
- * Si no hay sesión activa, redirige inmediatamente a la vista de login.
+ * Asegura que el panel del Mapa SIG Web sea accesible ÚNICAMENTE para roles de Administrador / Director.
+ * La operación de campo (ENCUESTADOR) se delega exclusivamente a la App Móvil Android.
  */
 function RutaProtegida({
   user,
+  onLogout,
   children,
 }: {
   user: UserSession | null;
+  onLogout: () => void;
   children: React.ReactElement;
 }) {
   if (!user) {
     return <Navigate to="/login" replace />;
+  }
+  const roleUpper = (user.role || '').toUpperCase();
+  if (roleUpper === 'ENCUESTADOR') {
+    return (
+      <div className="min-h-screen bg-black text-white flex items-center justify-center p-6 font-mono">
+        <div className="max-w-md w-full bg-[#0a0a0a] border border-white/30 rounded-sm p-8 text-center space-y-5 shadow-2xl">
+          <div className="text-xs uppercase tracking-widest text-[#00FF85] font-bold">
+            SEPARACIÓN DE ROLES // VOTALITY CLOUD
+          </div>
+          <h1 className="text-xl font-bold uppercase tracking-wider">
+            Panel Web Exclusivo para Administradores
+          </h1>
+          <p className="text-xs text-[#aaaaaa] font-sans leading-relaxed">
+            Tu cuenta tiene perfil de <strong className="text-white">Encuestador de Campo</strong>. La captura territorial y operación offline se realiza exclusivamente desde la <strong className="text-white">Aplicación Móvil Android de Votality</strong>, la cual sincroniza por lotes hacia la nube.
+          </p>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full py-2.5 px-4 bg-white hover:bg-[#e5e5e5] text-black text-xs font-bold uppercase tracking-wider rounded-sm cursor-pointer transition-colors"
+          >
+            Cerrar sesión y volver al inicio
+          </button>
+        </div>
+      </div>
+    );
   }
   return children;
 }
@@ -78,10 +105,10 @@ function AuthWrapper({
   const planCode = searchParams.get('plan') || searchParams.get('tipo_plan');
   const selectedPlan = planCode
     ? CAMPAIGN_PLAN_TIERS.find(
-        (p) =>
-          p.codigo.toLowerCase() === planCode.toLowerCase() ||
-          p.id.toLowerCase() === planCode.toLowerCase()
-      ) || null
+      (p) =>
+        p.codigo.toLowerCase() === planCode.toLowerCase() ||
+        p.id.toLowerCase() === planCode.toLowerCase()
+    ) || null
     : null;
 
   return (
@@ -144,10 +171,10 @@ function CheckoutWrapper({
   const planCode = searchParams.get('plan') || searchParams.get('tipo_plan') || 'comunal';
   const selectedPlan = planCode
     ? CAMPAIGN_PLAN_TIERS.find(
-        (p) =>
-          p.codigo.toLowerCase() === planCode.toLowerCase() ||
-          p.id.toLowerCase() === planCode.toLowerCase()
-      ) || null
+      (p) =>
+        p.codigo.toLowerCase() === planCode.toLowerCase() ||
+        p.id.toLowerCase() === planCode.toLowerCase()
+    ) || null
     : null;
 
   return (
@@ -188,6 +215,18 @@ if (typeof window !== 'undefined' && !localStorage.getItem(CLEAN_SLATE_KEY)) {
 
 function AppRoutes() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  // Interceptar carga inicial con parámetros de recuperación de contraseña:
+  // Si contiene ?reset=1, ?codigo=..., ?token=... o ?email=..., NO redirigir a LandingPage,
+  // sino mantener activa la vista de autenticación AdminCloudAuth.
+  const hasRecoveryParams = Boolean(
+    searchParams.get('reset') === '1' ||
+    searchParams.get('codigo') ||
+    searchParams.get('token') ||
+    (searchParams.get('email') && (searchParams.get('codigo') || searchParams.get('token') || searchParams.get('reset'))) ||
+    (typeof window !== 'undefined' && (window.location.hash.includes('recuperar') || window.location.search.includes('reset=1') || window.location.search.includes('codigo=')))
+  );
 
   // Estado del usuario autenticado persistido en localStorage con aislamiento estricto de licencias por cuenta
   const [currentUser, setCurrentUser] = useState<UserSession | null>(() => {
@@ -278,31 +317,12 @@ function AppRoutes() {
     campaignName?: string;
     director?: string;
   }) => {
-    const projName =
-      encuestador.projectName ||
-      encuestador.campaignName ||
-      localStorage.getItem('votality_last_project_name') ||
-      '';
-
-    const user: UserSession = {
-      id: encuestador.id,
-      name: encuestador.name,
-      email: `${encuestador.username}@votality.campo`,
-      provider: 'email',
-      role: 'ENCUESTADOR',
-      planTier: 'BASICO',
-      projectName: projName,
-      proyecto_nombre: projName,
-      token: encuestador.sessionToken,
-    };
-    setCurrentUser(user);
-    try {
-      localStorage.setItem('votality_user', JSON.stringify(user));
-    } catch (e) {
-      console.error(e);
-    }
-    showToast(`¡Bienvenido ${encuestador.name}! Te has unido al proyecto ${projName}.`);
-    navigate('/mapa');
+    const projName = encuestador.projectName || encuestador.campaignName || 'tu campaña';
+    showToast(
+      `Registro confirmado para ${encuestador.name} (${projName}). Continúa la captura en campo desde la App Móvil Android de Votality.`,
+      6000
+    );
+    navigate('/');
   };
 
   const handleLogout = () => {
@@ -352,23 +372,53 @@ function AppRoutes() {
 
       <Suspense fallback={<PageLoader minDurationMs={300} />}>
         <Routes>
-          {/* Entrada principal por defecto: Landing Page */}
+          {/* Entrada principal: Si la URL trae parámetros de recuperación (?reset=1, ?codigo, ?email), no va a la landing, carga AdminCloudAuth */}
           <Route
             path="/"
             element={
-              <LandingPage
-                currentUser={currentUser}
-                onOpenAuth={(mode) => navigate(mode === 'register' ? '/registro' : '/login')}
-                onSelectBasicPlan={() => navigate('/registro?plan=free&rol=director_free')}
-                onSelectCampaignPlan={(plan) => {
-                  navigate(`/pago?plan=${plan.codigo.toLowerCase()}&rol=director_campana`);
-                }}
-                onSelectPremiumPlan={() => {
-                  navigate('/pago?plan=premium&rol=director_campana');
-                }}
-                onOpenWorkspace={() => navigate('/mapa')}
-                onLogout={handleLogout}
-                onInterviewerJoined={handleInterviewerJoined}
+              hasRecoveryParams ? (
+                <AuthWrapper
+                  mode="login"
+                  onLoginSuccess={handleLoginSuccess}
+                  onRegisterSuccess={handleRegisterSuccess}
+                />
+              ) : (
+                <LandingPage
+                  currentUser={currentUser}
+                  onOpenAuth={(mode) => navigate(mode === 'register' ? '/registro' : '/login')}
+                  onSelectBasicPlan={() => navigate('/registro?plan=free&rol=director_free')}
+                  onSelectCampaignPlan={(plan) => {
+                    navigate(`/pago?plan=${plan.codigo.toLowerCase()}&rol=director_campana`);
+                  }}
+                  onSelectPremiumPlan={() => {
+                    navigate('/pago?plan=premium&rol=director_campana');
+                  }}
+                  onOpenWorkspace={() => navigate('/mapa')}
+                  onLogout={handleLogout}
+                  onInterviewerJoined={handleInterviewerJoined}
+                />
+              )
+            }
+          />
+
+          {/* Rutas dedicadas de recuperación */}
+          <Route
+            path="/recuperar"
+            element={
+              <AuthWrapper
+                mode="login"
+                onLoginSuccess={handleLoginSuccess}
+                onRegisterSuccess={handleRegisterSuccess}
+              />
+            }
+          />
+          <Route
+            path="/cambiar-contrasena"
+            element={
+              <AuthWrapper
+                mode="login"
+                onLoginSuccess={handleLoginSuccess}
+                onRegisterSuccess={handleRegisterSuccess}
               />
             }
           />
@@ -411,11 +461,11 @@ function AppRoutes() {
             element={<JoinWrapper onJoined={handleInterviewerJoined} />}
           />
 
-          {/* Aplicativo interno / Mapa SIG (Ruta Protegida) */}
+          {/* Aplicativo interno / Mapa SIG (Ruta Protegida: Solo Administrador / Director) */}
           <Route
             path="/mapa"
             element={
-              <RutaProtegida user={currentUser}>
+              <RutaProtegida user={currentUser} onLogout={handleLogout}>
                 <VotalityDashboard
                   currentUser={currentUser}
                   onLogout={handleLogout}

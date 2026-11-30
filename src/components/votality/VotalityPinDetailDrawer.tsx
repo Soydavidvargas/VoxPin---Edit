@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { SurveyRecord, FormField, RespondentRecord } from '../../types/votality';
+import { formatDisplayValue, isFieldCensored, maskSensitiveValue } from '../../utils/sensitiveMask';
 
 interface VotalityPinDetailDrawerProps {
   pin: SurveyRecord | null;
@@ -290,32 +291,14 @@ export const VotalityPinDetailDrawer: React.FC<VotalityPinDetailDrawerProps> = (
       }
     }
 
-    // 5. Buscar en localStorage de preguntas activas
-    try {
-      const stored =
-        localStorage.getItem('votality_active_form_fields') ||
-        localStorage.getItem('votality_form_fields');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          const matched = parsed.find(
-            (f: any) =>
-              f.id === key ||
-              (f.id && f.id.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanKey)
-          );
-          if (matched?.label) return matched.label;
-        }
-      }
-    } catch {}
-
     if (formFields && formFields.length > 0) {
       const customOnly = formFields.filter(
-        (f) => !f.isDefault && f.id !== 'nombre' && f.id !== 'direccion'
+        (f) => !f.isDefault && f.id !== 'nombre' && f.id !== 'direccion' && f.id !== 'cedula'
       );
       if (customOnly.length === 1) return customOnly[0].label;
     }
 
-    // 6. Si es un identificador técnico (ej. custom_1794553445849_c5en), JAMÁS mostrar el ID crudo
+    // 5. Si es un identificador técnico (ej. custom_1794553445849_c5en), JAMÁS mostrar el ID crudo
     if (cleanKey.startsWith('custom')) {
       return 'Pregunta Personalizada';
     }
@@ -327,6 +310,13 @@ export const VotalityPinDetailDrawer: React.FC<VotalityPinDetailDrawerProps> = (
   const filteredAnswers = Object.entries(activeRespondent.answers || {}).filter(
     ([k]) => !isSystemMetadataKey(k)
   );
+  const displayedPinAddress = isFieldCensored('direccion', formFields)
+    ? maskSensitiveValue(pin.address, 'direccion')
+    : pin.address;
+  const displayedActiveFullName = isFieldCensored('nombre', formFields)
+    ? maskSensitiveValue(activeFullName, 'nombre')
+    : activeFullName;
+  const activeCedula = activeRespondent.cedula || (activeRespondent.answers?.cedula as string) || pin.cedula || '';
 
   return (
     <div
@@ -344,7 +334,7 @@ export const VotalityPinDetailDrawer: React.FC<VotalityPinDetailDrawerProps> = (
                 : 'DETALLE DE PIN · ENCUESTADO'}
             </div>
             <h3 className="text-sm font-bold text-[#FFFFFF] truncate leading-tight">
-              {activeFullName}
+              {displayedActiveFullName}
             </h3>
           </div>
         </div>
@@ -411,9 +401,14 @@ export const VotalityPinDetailDrawer: React.FC<VotalityPinDetailDrawerProps> = (
                 Dirección Registrada
               </div>
               <div className="font-mono text-sm font-bold text-[#FFFFFF] leading-snug">
-                {pin.address}
+                {displayedPinAddress}
               </div>
-              {dianAddress && dianAddress !== pin.address && (
+              {activeCedula && (
+                <div className="mt-1 font-mono text-[11px] text-amber-300 bg-black/60 px-2 py-0.5 rounded-xs border border-amber-500/30 inline-block">
+                  Cédula: {formatDisplayValue(activeCedula, 'cedula', formFields)}
+                </div>
+              )}
+              {dianAddress && dianAddress !== pin.address && !isFieldCensored('direccion', formFields) && (
                 <div className="mt-1 font-mono text-[11px] text-emerald-400 bg-black/60 px-2 py-0.5 rounded-xs border border-emerald-950 inline-block">
                   DIAN: {dianAddress}
                 </div>
@@ -493,11 +488,7 @@ export const VotalityPinDetailDrawer: React.FC<VotalityPinDetailDrawerProps> = (
                       <span>{questionTitle}</span>
                     </div>
                     <div className="text-xs font-semibold text-[#FFFFFF] pl-3 py-0.5">
-                      {typeof val === 'boolean'
-                        ? val
-                          ? 'Sí / Afirmativo'
-                          : 'No / Negativo'
-                        : String(val)}
+                      {formatDisplayValue(val, key, formFields)}
                     </div>
                   </div>
                 );

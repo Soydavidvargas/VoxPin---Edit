@@ -1,11 +1,91 @@
 """
 Votality SIG - Django REST Framework Serializers
-Includes Spatial Validation for Survey Pins strictly restricted to Colombia.
+Includes Spatial Validation for Survey Pins strictly restricted to Colombia
+and Dynamic Survey Template (`Plantilla`) Serialization for Web Admin & Android Mobile.
 """
 
 from rest_framework import serializers
-from django.core.exceptions import ValidationError
-from .models import SurveyRecord, Campaign, CensusSector, COLOMBIA_BBOX
+from .models import (
+    SurveyRecord,
+    Plantilla,
+    COLOMBIA_BBOX,
+    DEFAULT_HABEAS_DATA_LEY_1581,
+    normalizar_campos_plantilla,
+)
+
+
+class PlantillaCampoSerializer(serializers.Serializer):
+    """
+    Serializer de validación para cada apartado (nativo o personalizado) de una Plantilla.
+    """
+    id = serializers.CharField(max_length=120)
+    label = serializers.CharField(max_length=220)
+    tipo = serializers.ChoiceField(choices=['text', 'number', 'date', 'select', 'radio', 'checkbox', 'boolean'], required=False, default='text')
+    type = serializers.ChoiceField(choices=['text', 'number', 'date', 'select', 'radio', 'checkbox', 'boolean'], required=False)
+    obligatorio = serializers.BooleanField(required=False, default=False)
+    required = serializers.BooleanField(required=False)
+    censurado = serializers.BooleanField(required=False, default=False)
+    censurar = serializers.BooleanField(required=False)
+    nativo = serializers.BooleanField(required=False, default=False)
+    isDefault = serializers.BooleanField(required=False)
+    opciones = serializers.ListField(child=serializers.CharField(), required=False)
+    options = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class PlantillaSerializer(serializers.ModelSerializer):
+    """
+    Serializer completo del modelo `Plantilla`:
+    - Persiste nombre, responsabilidades, lista ordenada `campos` (3 nativos + personalizados),
+      `clausula_habeas_data` y `activa`.
+    - Entrega estructura compatible con React Web y la App Móvil Android.
+    """
+    campana_id = serializers.UUIDField(source='campana.id', read_only=True)
+    campanaId = serializers.UUIDField(source='campana.id', read_only=True)
+    clausula_habeas_data = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        default=DEFAULT_HABEAS_DATA_LEY_1581,
+    )
+    habeasData = serializers.SerializerMethodField()
+    updatedAt = serializers.DateTimeField(source='actualizada_el', read_only=True)
+
+    class Meta:
+        model = Plantilla
+        fields = [
+            'id',
+            'campana_id',
+            'campanaId',
+            'nombre',
+            'responsabilidades',
+            'campos',
+            'clausula_habeas_data',
+            'habeas_data_titulo',
+            'habeas_data_obligatorio',
+            'habeasData',
+            'activa',
+            'creada_el',
+            'actualizada_el',
+            'updatedAt',
+        ]
+        read_only_fields = ['id', 'campana_id', 'campanaId', 'creada_el', 'actualizada_el', 'updatedAt']
+
+    def get_habeasData(self, obj: Plantilla) -> dict:
+        return {
+            'activo': True,
+            'titulo': obj.habeas_data_titulo,
+            'textoLegal': obj.clausula_habeas_data,
+            'requeridoEnMovil': obj.habeas_data_obligatorio,
+        }
+
+    def validate_campos(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError("El campo 'campos' debe ser una lista ordenada de apartados.")
+        return normalizar_campos_plantilla(value)
+
+    def to_representation(self, instance: Plantilla):
+        data = super().to_representation(instance)
+        data['campos'] = normalizar_campos_plantilla(instance.campos)
+        return data
 
 
 class SurveyRecordSerializer(serializers.ModelSerializer):
@@ -45,4 +125,3 @@ class SurveyRecordSerializer(serializers.ModelSerializer):
                 )
 
         return attrs
-

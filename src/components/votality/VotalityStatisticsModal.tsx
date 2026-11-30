@@ -33,6 +33,7 @@ import {
   obtenerPoblacionMunicipio,
   calcularMuestraObjetivo,
 } from '../../data/colombiaPopulationData';
+import { formatDisplayValue, isFieldCensored, maskSensitiveValue } from '../../utils/sensitiveMask';
 
 export interface VotalityStatisticsModalProps {
   records: SurveyRecord[];
@@ -313,7 +314,9 @@ export const VotalityStatisticsModal: React.FC<VotalityStatisticsModalProps> = (
 
   // 5. PREGUNTAS PERSONALIZADAS Y DISTRIBUCIÓN
   const customQuestions = useMemo(() => {
-    return formFields.filter((f) => !f.isDefault && f.id !== 'nombre' && f.id !== 'direccion');
+    return formFields.filter(
+      (f) => !f.isDefault && f.id !== 'nombre' && f.id !== 'direccion' && f.id !== 'cedula'
+    );
   }, [formFields]);
 
   // Conteo de respuestas para cada pregunta personalizada
@@ -416,13 +419,15 @@ export const VotalityStatisticsModal: React.FC<VotalityStatisticsModalProps> = (
       return;
     }
 
-    // Cabeceras base
+    // Cabeceras base (incluye Cédula de Ciudadanía y Habeas Data)
     const headers = [
       'ID Encuesta',
       'Fecha',
       'Encuestador',
       'Nombre Encuestado',
+      'Cedula de Ciudadania',
       'Direccion Completa',
+      'Habeas Data Ley 1581',
       'Departamento',
       'Municipio',
       'Barrio',
@@ -434,7 +439,7 @@ export const VotalityStatisticsModal: React.FC<VotalityStatisticsModalProps> = (
 
     // Cabeceras de preguntas personalizadas
     customQuestions.forEach((q) => {
-      headers.push(`Pregunta: ${q.label}`);
+      headers.push(`Pregunta: ${q.label}${q.censurar ? ' (Censurado)' : ''}`);
     });
 
     const escapeCsv = (val: any) => {
@@ -450,12 +455,25 @@ export const VotalityStatisticsModal: React.FC<VotalityStatisticsModalProps> = (
         ? new Date(r.createdAt).toLocaleString('es-CO')
         : 'Reciente';
 
+      const exportName = isFieldCensored('nombre', formFields)
+        ? maskSensitiveValue(r.name, 'nombre')
+        : r.name;
+      const rawCedula = r.cedula || (r.answers?.cedula as string) || '';
+      const exportCedula = rawCedula
+        ? formatDisplayValue(rawCedula, 'cedula', formFields)
+        : '';
+      const exportAddress = isFieldCensored('direccion', formFields)
+        ? maskSensitiveValue(r.address, 'direccion')
+        : r.address;
+
       const row = [
         escapeCsv(r.id),
         escapeCsv(dateStr),
         escapeCsv(r.surveyorName || 'Encuestador'),
-        escapeCsv(r.name),
-        escapeCsv(r.address),
+        escapeCsv(exportName),
+        escapeCsv(exportCedula),
+        escapeCsv(exportAddress),
+        escapeCsv(r.habeasDataAceptado === false ? 'NO' : 'AUTORIZADO (LEY 1581/2012)'),
         escapeCsv(r.departamento || ''),
         escapeCsv(r.municipio || ''),
         escapeCsv(r.barrio || ''),
@@ -465,16 +483,12 @@ export const VotalityStatisticsModal: React.FC<VotalityStatisticsModalProps> = (
         escapeCsv(r.fuente || 'satelital'),
       ];
 
-      // Respuestas personalizadas
+      // Respuestas personalizadas respetando censura de datos sensibles
       customQuestions.forEach((q) => {
         const ans = r.answers?.[q.id];
         const formattedAns =
-          typeof ans === 'boolean'
-            ? ans
-              ? 'Sí'
-              : 'No'
-            : ans !== undefined && ans !== null
-            ? String(ans)
+          ans !== undefined && ans !== null && ans !== ''
+            ? formatDisplayValue(ans, q.id, formFields)
             : 'Sin responder';
         row.push(escapeCsv(formattedAns));
       });
@@ -496,9 +510,11 @@ export const VotalityStatisticsModal: React.FC<VotalityStatisticsModalProps> = (
     URL.revokeObjectURL(url);
   };
 
-  // 9. EXPORTAR A PDF (Impresión ejecutiva en alta calidad)
+  // 9. EXPORTAR RESUMEN PROTEGIDO (La impresión directa del navegador está bloqueada por seguridad antirrobo)
   const handleExportPDF = () => {
-    window.print();
+    alert(
+      'Por política antirrobo de Votality, la impresión directa del navegador (Ctrl+P / PDF sin censura) está bloqueada. Utiliza "Exportar Excel" para descargar el reporte con datos sensibles censurados automáticamente.'
+    );
   };
 
   return (

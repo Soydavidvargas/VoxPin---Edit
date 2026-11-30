@@ -1,0 +1,680 @@
+[
+  {
+    "id": "tpl_camp_master_departamental_default",
+    "campanaId": "camp_master_departamental",
+    "nombre": "Plantilla Maestra Territorial",
+    "responsabilidades": "Recolección en campo ejecutada por encuestadores autorizados desde la App Android Votality. Finalidad: caracterización sociodemográfica y georreferenciación de necesidades ciudadanas. Acceso exclusivo para el Director de Campaña en plataforma Web.",
+    "campos": [
+      {
+        "id": "nombre",
+        "label": "Nombres y Apellidos",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "cedula",
+        "label": "Cédula de Ciudadanía",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": true,
+        "censurar": true,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "direccion",
+        "label": "Dirección",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      }
+    ],
+    "clausula_habeas_data": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+    "habeasData": {
+      "activo": true,
+      "titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+      "textoLegal": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+      "requeridoEnMovil": true
+    },
+    "activa": true,
+    "updatedAt": "2026-11-29T04:23:18.493Z",
+    "campana_id": "camp_master_departamental",
+    "habeas_data_titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+    "habeas_data_obligatorio": true,
+    "actualizada_el": "2026-11-29T04:23:18.493Z"
+  },
+  {
+    "id": "tpl_camp-test-2026_default",
+    "campanaId": "camp-test-2026",
+    "nombre": "Plantilla Maestra Territorial",
+    "responsabilidades": "Recolección en campo ejecutada por encuestadores autorizados desde la App Android Votality. Finalidad: caracterización sociodemográfica y georreferenciación de necesidades ciudadanas. Acceso exclusivo para el Director de Campaña en plataforma Web.",
+    "campos": [
+      {
+        "id": "nombre",
+        "label": "Nombres y Apellidos",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "cedula",
+        "label": "Cédula de Ciudadanía",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": true,
+        "censurar": true,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "direccion",
+        "label": "Dirección",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      }
+    ],
+    "clausula_habeas_data": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+    "habeasData": {
+      "activo": true,
+      "titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+      "textoLegal": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+      "requeridoEnMovil": true
+    },
+    "activa": false,
+    "updatedAt": "2026-11-29T04:43:42.013Z",
+    "campana_id": "camp-test-2026",
+    "habeas_data_titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+    "habeas_data_obligatorio": true,
+    "actualizada_el": "2026-11-29T04:43:42.013Z"
+  },
+  {
+    "id": "tpl_1795927746753_6tlat",
+    "campanaId": "camp_1795914435005_ri8s",
+    "nombre": "censo dos",
+    "responsabilidades": "censos abiertos",
+    "campos": [
+      {
+        "id": "nombre",
+        "label": "Nombres y Apellidos",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "cedula",
+        "label": "Cédula de Ciudadanía",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": true,
+        "censurar": true,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "direccion",
+        "label": "Dirección",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      }
+    ],
+    "clausula_habeas_data": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+    "habeas_data_titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+    "activa": false,
+    "updatedAt": "2026-11-29T04:52:49.088Z",
+    "campana_id": "camp_1795914435005_ri8s",
+    "habeas_data_obligatorio": true,
+    "habeasData": {
+      "activo": true,
+      "titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+      "textoLegal": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+      "requeridoEnMovil": true
+    },
+    "actualizada_el": "2026-11-29T04:52:49.088Z"
+  },
+  {
+    "id": "tpl_1795928538393_t3srl",
+    "campanaId": "camp-dynamic-types-2026",
+    "nombre": "Plantilla Completa Tipos Dinamicos",
+    "responsabilidades": "Prueba de campo de todos los controles de formulario",
+    "campos": [
+      {
+        "id": "nombre",
+        "label": "Nombres y Apellidos",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "cedula",
+        "label": "C�dula de Ciudadan�a",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": true,
+        "censurar": true,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "direccion",
+        "label": "Direcci�n",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "custom_obs",
+        "label": "Observaci�n General",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": false,
+        "required": false,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false
+      },
+      {
+        "id": "custom_edad",
+        "label": "Edad del Encuestado",
+        "tipo": "number",
+        "type": "number",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false
+      },
+      {
+        "id": "custom_fecha",
+        "label": "Fecha de Nacimiento",
+        "tipo": "date",
+        "type": "date",
+        "obligatorio": false,
+        "required": false,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false
+      },
+      {
+        "id": "custom_estrato",
+        "label": "Estrato Socioecon�mico",
+        "tipo": "select",
+        "type": "select",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false,
+        "opciones": [
+          "Estrato 1",
+          "Estrato 2",
+          "Estrato 3"
+        ],
+        "options": [
+          "Estrato 1",
+          "Estrato 2",
+          "Estrato 3"
+        ]
+      },
+      {
+        "id": "custom_voto",
+        "label": "Intenci�n de Voto",
+        "tipo": "radio",
+        "type": "radio",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false,
+        "opciones": [
+          "Candidato A",
+          "Candidato B",
+          "En Blanco",
+          "No Sabe"
+        ],
+        "options": [
+          "Candidato A",
+          "Candidato B",
+          "En Blanco",
+          "No Sabe"
+        ]
+      },
+      {
+        "id": "custom_prioridades",
+        "label": "Prioridades del Barrio",
+        "tipo": "checkbox",
+        "type": "checkbox",
+        "obligatorio": false,
+        "required": false,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false,
+        "opciones": [
+          "Seguridad",
+          "V�as",
+          "Salud",
+          "Educaci�n"
+        ],
+        "options": [
+          "Seguridad",
+          "V�as",
+          "Salud",
+          "Educaci�n"
+        ]
+      }
+    ],
+    "clausula_habeas_data": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+    "habeas_data_titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+    "activa": true,
+    "updatedAt": "2026-11-29T05:02:18.393Z",
+    "campana_id": "camp-dynamic-types-2026",
+    "habeas_data_obligatorio": true,
+    "habeasData": {
+      "activo": true,
+      "titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+      "textoLegal": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+      "requeridoEnMovil": true
+    },
+    "actualizada_el": "2026-11-29T05:02:18.393Z"
+  },
+  {
+    "id": "tpl_1795928797140_v9oxu",
+    "campanaId": "camp_1795914435005_ri8s",
+    "nombre": "censo 3",
+    "responsabilidades": "desarrollo",
+    "campos": [
+      {
+        "id": "nombre",
+        "label": "Nombres y Apellidos",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "cedula",
+        "label": "Cédula de Ciudadanía",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": true,
+        "censurar": true,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "direccion",
+        "label": "Dirección",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "custom_1795930173211_nc7n",
+        "label": "panes",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": false,
+        "required": false,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false
+      },
+      {
+        "id": "custom_1795930199674_9kv7",
+        "label": "numero de panes",
+        "tipo": "number",
+        "type": "number",
+        "obligatorio": false,
+        "required": false,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false
+      }
+    ],
+    "clausula_habeas_data": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+    "habeas_data_titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+    "activa": true,
+    "updatedAt": "2026-11-29T05:30:02.653Z",
+    "campana_id": "camp_1795914435005_ri8s",
+    "habeas_data_obligatorio": true,
+    "habeasData": {
+      "activo": true,
+      "titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+      "textoLegal": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+      "requeridoEnMovil": true
+    },
+    "actualizada_el": "2026-11-29T05:30:02.653Z"
+  },
+  {
+    "id": "tpl_1795929795934_jt4xb",
+    "campanaId": "camp-test-2026",
+    "campana_id": "camp-test-2026",
+    "nombre": "Plantilla Territorial Verificada 2026",
+    "responsabilidades": "Monitoreo integral de terreno y censo ciudadano con todas las preguntas din�micas",
+    "campos": [
+      {
+        "id": "nombre",
+        "label": "Nombres y Apellidos",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "cedula",
+        "label": "C�dula de Ciudadan�a",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": true,
+        "censurar": true,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "direccion",
+        "label": "Direcci�n",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "custom_pregunta1",
+        "label": "�Tiene empleo actualmente?",
+        "tipo": "radio",
+        "type": "radio",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false,
+        "opciones": [
+          "S�",
+          "No",
+          "Independiente"
+        ],
+        "options": [
+          "S�",
+          "No",
+          "Independiente"
+        ]
+      },
+      {
+        "id": "custom_pregunta2",
+        "label": "N�mero de personas en el hogar",
+        "tipo": "number",
+        "type": "number",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false
+      },
+      {
+        "id": "custom_pregunta3",
+        "label": "Fecha de inicio de residencia",
+        "tipo": "date",
+        "type": "date",
+        "obligatorio": false,
+        "required": false,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false
+      },
+      {
+        "id": "custom_pregunta4",
+        "label": "Servicios p�blicos con que cuenta",
+        "tipo": "checkbox",
+        "type": "checkbox",
+        "obligatorio": false,
+        "required": false,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false,
+        "opciones": [
+          "Agua",
+          "Luz",
+          "Gas",
+          "Internet"
+        ],
+        "options": [
+          "Agua",
+          "Luz",
+          "Gas",
+          "Internet"
+        ]
+      }
+    ],
+    "clausula_habeas_data": "Autorizaci�n expresa conforme a la Ley 1581 de 2012 para finalidades estad�sticas.",
+    "habeas_data_titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+    "activa": false,
+    "updatedAt": "2026-11-29T05:23:15.934Z",
+    "habeas_data_obligatorio": true,
+    "habeasData": {
+      "activo": true,
+      "titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+      "textoLegal": "Autorizaci�n expresa conforme a la Ley 1581 de 2012 para finalidades estad�sticas.",
+      "requeridoEnMovil": true
+    },
+    "actualizada_el": "2026-11-29T05:23:15.934Z"
+  },
+  {
+    "id": "tpl_1795929825412_0lgip",
+    "campanaId": "camp-test-2026",
+    "campana_id": "camp-test-2026",
+    "nombre": "Plantilla Actualizada Sin ID Directo",
+    "responsabilidades": "Monitoreo prueba resiliente",
+    "campos": [
+      {
+        "id": "nombre",
+        "label": "Nombres y Apellidos",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "cedula",
+        "label": "C�dula de Ciudadan�a",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": true,
+        "censurar": true,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "direccion",
+        "label": "Direcci�n",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "custom_pregunta1",
+        "label": "Nivel de satisfacci�n",
+        "tipo": "select",
+        "type": "select",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": false,
+        "isDefault": false,
+        "opciones": [
+          "Alto",
+          "Medio",
+          "Bajo"
+        ],
+        "options": [
+          "Alto",
+          "Medio",
+          "Bajo"
+        ]
+      }
+    ],
+    "clausula_habeas_data": "Clausula 1581 actualizada",
+    "habeas_data_titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+    "activa": true,
+    "updatedAt": "2026-11-29T05:24:17.293Z",
+    "habeas_data_obligatorio": true,
+    "habeasData": {
+      "activo": true,
+      "titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+      "textoLegal": "Clausula 1581 actualizada",
+      "requeridoEnMovil": true
+    },
+    "actualizada_el": "2026-11-29T05:24:17.293Z"
+  },
+  {
+    "id": "tpl_camp_1794376006015_default",
+    "campanaId": "camp_1794376006015",
+    "campana_id": "camp_1794376006015",
+    "nombre": "Plantilla Maestra Territorial",
+    "responsabilidades": "Recolección en campo ejecutada por encuestadores autorizados desde la App Android Votality. Finalidad: caracterización sociodemográfica y georreferenciación de necesidades ciudadanas. Acceso exclusivo para el Director de Campaña en plataforma Web.",
+    "campos": [
+      {
+        "id": "nombre",
+        "label": "Nombres y Apellidos",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "cedula",
+        "label": "Cédula de Ciudadanía",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": true,
+        "censurar": true,
+        "nativo": true,
+        "isDefault": true
+      },
+      {
+        "id": "direccion",
+        "label": "Dirección",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": true,
+        "required": true,
+        "censurado": false,
+        "censurar": false,
+        "nativo": true,
+        "isDefault": true
+      }
+    ],
+    "clausula_habeas_data": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+    "habeasData": {
+      "activo": true,
+      "titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+      "textoLegal": "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.",
+      "requeridoEnMovil": true
+    },
+    "activa": true,
+    "updatedAt": "2026-11-30T00:02:24.179Z",
+    "habeas_data_titulo": "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)",
+    "habeas_data_obligatorio": true,
+    "actualizada_el": "2026-11-30T00:02:24.179Z"
+  }
+]

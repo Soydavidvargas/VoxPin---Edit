@@ -79,20 +79,17 @@ REST_FRAMEWORK = {
     ],
 }
 
-# Configuración de Correo: Alternar fácilmente entre envío real SMTP y modo consola
-EMAIL_BACKEND_CHOICE = os.getenv('EMAIL_BACKEND', os.getenv('DJANGO_EMAIL_BACKEND', 'smtp')).lower()
-if EMAIL_BACKEND_CHOICE in ['console', 'django.core.mail.backends.console.emailbackend']:
-    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
-else:
-    EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
-
-EMAIL_HOST = os.getenv('EMAIL_HOST', os.getenv('SMTP_HOST', 'smtp.gmail.com'))
-EMAIL_PORT = int(os.getenv('EMAIL_PORT', os.getenv('SMTP_PORT', '465')))
-EMAIL_USE_SSL = os.getenv('SMTP_SECURE', 'true').lower() == 'true' or EMAIL_PORT == 465
-EMAIL_USE_TLS = not EMAIL_USE_SSL and os.getenv('EMAIL_USE_TLS', 'True') == 'True'
-EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', os.getenv('SMTP_USER', 'willianstebangonzalezcortes@gmail.com'))
-EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', os.environ.get('SMTP_PASS', ''))
-DEFAULT_FROM_EMAIL = os.getenv('SMTP_FROM', f'Votality <{EMAIL_HOST_USER}>')
+# ==============================================================================
+# CONFIGURACIÓN SMTP GMAIL - RECUPERACIÓN DE CONTRASEÑA Y NOTIFICACIONES
+# ==============================================================================
+EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
+EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
+EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True').lower() in ('true', '1', 't')
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', os.getenv('SMTP_USER', 'votalitynotify@gmail.com'))
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', os.getenv('SMTP_PASS', ''))
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Votality <votalitynotify@gmail.com>')
+EMAIL_TIMEOUT = 10
 
 # Autenticación Nativa y Hasheo Seguro (Sin proveedores externos / OAuth)
 AUTHENTICATION_BACKENDS = [

@@ -74,30 +74,61 @@ export interface Interviewer {
 export interface FormField {
   id: string;
   label: string;
-  type: 'text' | 'number' | 'select' | 'boolean';
+  type: 'text' | 'number' | 'date' | 'select' | 'radio' | 'checkbox' | 'boolean';
+  tipo?: 'text' | 'number' | 'date' | 'select' | 'radio' | 'checkbox' | 'boolean';
   options?: string[];
+  opciones?: string[];
   required: boolean;
-  isDefault?: boolean; // 'Nombre' and 'Dirección' are locked defaults
+  obligatorio?: boolean;
+  isDefault?: boolean; // 'Nombre', 'Cédula de Ciudadanía' y 'Dirección' son nativos
+  nativo?: boolean;
+  censurar?: boolean; // Interruptor "Censurar dato sensible" (ej: 1.075.***.***)
+  censurado?: boolean;
+}
+
+export interface HabeasDataConfig {
+  activo: boolean;
+  titulo: string;
+  textoLegal: string;
+  requeridoEnMovil: boolean;
+}
+
+export interface SurveyTemplate {
+  id: string;
+  campanaId: string;
+  campana_id?: string;
+  nombre: string;
+  responsabilidades: string; // Quién recolecta, finalidad del dato y nivel de acceso
+  campos: FormField[];
+  clausula_habeas_data?: string;
+  habeasData: HabeasDataConfig;
+  activa: boolean;
+  updatedAt: string;
 }
 
 export interface RespondentRecord {
   id: string;
   name: string;
+  cedula?: string;
   surveyorId: string;
   surveyorName: string;
   createdAt: string;
-  answers: Record<string, string | number | boolean>;
+  answers: Record<string, string | number | boolean | string[]>;
   questionLabels?: Record<string, string>;
+  habeasDataAceptado?: boolean;
 }
 
 export interface SurveyRecord {
   id: string;
   campaignId: string;
+  plantillaId?: string | null;
   name: string;
+  cedula?: string;
   address: string;
   lat: number;
   lng: number;
-  answers: Record<string, string | number | boolean>;
+  answers: Record<string, string | number | boolean | string[]>;
+  habeasDataAceptado?: boolean;
   surveyorId: string;
   surveyorName: string;
   createdAt: string;

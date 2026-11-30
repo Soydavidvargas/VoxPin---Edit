@@ -139,7 +139,7 @@ export function registerUserInStore(userData: {
   if (isEmailRegistered(cleanEmail)) {
     return {
       success: false,
-      error: 'Ya existe una cuenta registrada con este correo electrónico. Inicia sesión o recupera tu contraseña.',
+      error: 'Ya existe una cuenta registrada con este correo electrónico. Inicia sesión con tus credenciales.',
     };
   }
 
@@ -171,20 +171,6 @@ export function registerUserInStore(userData: {
   saveRegisteredUsers(users);
 
   return { success: true, user: newUser };
-}
-
-/**
- * Actualiza la contraseña de un usuario registrado.
- */
-export function updateUserPasswordInStore(email: string, newPassword: string): boolean {
-  const cleanEmail = email.trim().toLowerCase();
-  const users = getRegisteredUsers();
-  const idx = users.findIndex((u) => u.email.trim().toLowerCase() === cleanEmail);
-  if (idx === -1) return false;
-
-  users[idx].password = newPassword;
-  saveRegisteredUsers(users);
-  return true;
 }
 
 /**
@@ -235,9 +221,23 @@ export function verifyCredentialsInStore(
   if (user.password && user.password !== password) {
     return {
       success: false,
-      error: 'Contraseña incorrecta. Por favor verifica tus credenciales o recupera tu contraseña.',
+      error: 'Contraseña incorrecta. Por favor verifica tus credenciales.',
     };
   }
 
   return { success: true, user };
+}
+
+/**
+ * Actualiza la contraseña de un usuario en el almacén local.
+ */
+export function updateUserPasswordInStore(email: string, newPassword: string): boolean {
+  const cleanEmail = email.trim().toLowerCase();
+  const users = getRegisteredUsers();
+  const idx = users.findIndex((u) => u.email.trim().toLowerCase() === cleanEmail);
+  if (idx === -1) return false;
+
+  users[idx].password = newPassword;
+  saveRegisteredUsers(users);
+  return true;
 }

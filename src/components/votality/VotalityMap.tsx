@@ -3,6 +3,7 @@ import L from 'leaflet';
 import { Crosshair, Loader2 } from 'lucide-react';
 import { SearchLocationTarget, SurveyRecord, FormField, RespondentRecord } from '../../types/votality';
 import { obtenerUbicacionExacta } from '../../utils/geolocation';
+import { formatDisplayValue, isFieldCensored, maskSensitiveValue } from '../../utils/sensitiveMask';
 
 interface VotalityMapProps {
   pins: SurveyRecord[];
@@ -176,13 +177,13 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
             // Centrar el mapa con zoom de alta resolución predial
             map.flyTo([lat, lng], 19, { duration: 1.2 });
 
-            // Colocar el marcador fijo de la encuesta en el punto actual (100% inmutable, no arrastrable)
-            let surveyMarker = surveyMarkerRef.current || (window as any).surveyMarker;
-            if (typeof surveyMarker !== 'undefined' && surveyMarker) {
+            // Colocar el marcador fijo en la única instancia maestra del mapa
+            let surveyMarker = surveyMarkerRef.current;
+            if (surveyMarker) {
               surveyMarker.setLatLng([lat, lng]);
             } else {
               surveyMarker = L.marker([lat, lng], {
-                draggable: false, // Marcador 100% fijo, no se puede mover
+                draggable: false,
                 icon: createFixedGpsPinIcon(),
                 zIndexOffset: 1600,
               }).addTo(map);
@@ -195,7 +196,6 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
               });
 
               surveyMarkerRef.current = surveyMarker;
-              (window as any).surveyMarker = surveyMarker;
             }
 
             // Actualizar los inputs ocultos de latitud y longitud del formulario
@@ -499,6 +499,10 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
       const muniPrincipal = firstRecord.municipio || (firstRecord.answers?.municipio as string) || firstRecord.censusSector || 'No especificado';
       const barrioPrincipal = firstRecord.barrio || (firstRecord.answers?.barrio as string) || '';
 
+      const displayedAddress = isFieldCensored('direccion', formFields)
+        ? maskSensitiveValue(firstRecord.address, 'direccion')
+        : firstRecord.address;
+
       const headerHtml = `
         <div style="border-bottom: 1px solid #262626; padding-bottom: 8px; margin-bottom: 10px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
@@ -513,7 +517,7 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
 
           <div style="font-family: monospace; font-size: 12px; font-weight: bold; color: #ffffff; display: flex; align-items: flex-start; gap: 5px; margin-top: 4px;">
             <span style="color: #ff3366;">📍</span>
-            <span>${firstRecord.address}</span>
+            <span>${displayedAddress}</span>
           </div>
 
           <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: monospace; font-size: 10px; color: #aaaaaa; margin-top: 5px; background: #0c0c0c; padding: 5px 8px; border-radius: 2px; border: 1px solid #1f1f1f;">
@@ -616,31 +620,28 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
           }
         }
 
-        // 5. Buscar en localStorage de preguntas activas
-        try {
-          const stored = localStorage.getItem('votality_active_form_fields') || localStorage.getItem('votality_form_fields');
-          if (stored) {
-            const parsed = JSON.parse(stored);
-            if (Array.isArray(parsed)) {
-              const matched = parsed.find((f: any) => f.id === key || (f.id && f.id.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanKey));
-              if (matched?.label) return matched.label;
-            }
-          }
-        } catch {}
-
         if (formFields && formFields.length > 0) {
-          const customOnly = formFields.filter((f) => !f.isDefault && f.id !== 'nombre' && f.id !== 'direccion');
+          const customOnly = formFields.filter(
+            (f) => !f.isDefault && f.id !== 'nombre' && f.id !== 'direccion' && f.id !== 'cedula'
+          );
           if (customOnly.length === 1) return customOnly[0].label;
         }
 
-        // 6. Si es una clave técnica como custom_179... jamás mostrar el código crudo
+        // 5. Si es una clave técnica como custom_179... jamás mostrar el código crudo
         if (cleanKey.startsWith('custom')) return 'Pregunta Personalizada';
         return key.replace(/_/g, ' ');
       };
 
       const recordsHtml = allRespondentsInCluster
         .map((rec, i) => {
-          const fullName = getStructuredFullName(rec);
+          const rawFullName = getStructuredFullName(rec);
+          const fullName = isFieldCensored('nombre', formFields)
+            ? maskSensitiveValue(rawFullName, 'nombre')
+            : rawFullName;
+          const rawCedula = rec.cedula || (rec.answers?.cedula as string) || '';
+          const displayCedula = rawCedula
+            ? formatDisplayValue(rawCedula, 'cedula', formFields)
+            : '';
           const rawDate = rec.createdAt ? new Date(rec.createdAt) : null;
           const exactTimeStr = rawDate && !isNaN(rawDate.getTime())
             ? rawDate.toLocaleString('es-CO', {
@@ -656,7 +657,7 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
 
           // Filtrar respuestas personalizadas reales
           const customQuestions = Object.entries(rec.answers || {}).filter(
-            ([k]) => !isSystemMetadataKey(k)
+            ([k]) => !isSystemMetadataKey(k) && k.toLowerCase() !== 'cedula'
           );
 
           return `
@@ -672,8 +673,16 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
                 </span>
               </div>
 
-              <!-- Fecha y Hora Exacta de Registro + Encuestador -->
+              <!-- Fecha y Hora Exacta de Registro + Encuestador + Cédula -->
               <div style="font-family: monospace; font-size: 10px; color: #888888; display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px;">
+                ${
+                  displayCedula
+                    ? `<div style="display: flex; align-items: center; gap: 5px;">
+                        <span>🪪</span>
+                        <span><strong>Cédula:</strong> <span style="color: #ffffff; font-weight: bold;">${displayCedula}</span></span>
+                      </div>`
+                    : ''
+                }
                 <div style="display: flex; align-items: center; gap: 5px;">
                   <span>🕒</span>
                   <span><strong>Hora de registro:</strong> <span style="color: #ffffff; font-weight: bold;">${exactTimeStr}</span></span>
@@ -698,7 +707,7 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
                     : customQuestions
                         .map(([k, v]) => {
                           const qTitle = getQuestionLabelText(k, rec.answers, rec.questionLabels);
-                          const formattedVal = typeof v === 'boolean' ? (v ? 'Sí / Afirmativo' : 'No / Negativo') : String(v);
+                          const formattedVal = formatDisplayValue(v, k, formFields);
                           return `
                             <div style="background: #111111; border: 1px solid #1f1f1f; border-left: 2.5px solid #00FF85; border-radius: 2px; padding: 5px 8px; margin-bottom: 4px;">
                               <div style="font-family: monospace; font-size: 10px; font-weight: bold; color: #00FF85; text-transform: uppercase;">
@@ -777,7 +786,7 @@ export const VotalityMap: React.FC<VotalityMapProps> = ({
 
       markersLayerRef.current?.addLayer(marker);
     });
-  }, [pins, selectedPinId, maxPins]);
+  }, [pins, selectedPinId, maxPins, formFields]);
 
   // Centrar cámara y desplegar popup automáticamente cuando se selecciona un pin específico (ej. al guardar o desde el padrón)
   useEffect(() => {

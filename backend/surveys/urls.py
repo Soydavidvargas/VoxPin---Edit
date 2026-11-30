@@ -1,6 +1,9 @@
 from django.urls import path
 from .views import (
     SurveyCreateAPIView,
+    SurveyBatchSyncAPIView,
+    PlantillaEncuestaAPIView,
+    PlantillaActivaAndroidAPIView,
     InterviewerDeleteAPIView,
     CensusCoverageAPIView,
     GeoSearchAPIView,
@@ -13,15 +16,15 @@ from .views import (
     VerificarCodigoSMSAPIView,
     RegistroUsuarioAPIView,
     LoginUsuarioAPIView,
+    SolicitarRecuperacionEmailAPIView,
+    VerificarRecuperacionEmailAPIView,
+    RestablecerPasswordEmailAPIView,
     DefinirProyectoAPIView,
     EncuestadorSessionAPIView,
     CampanaInvitarAPIView,
     CampanaUnirseAPIView,
     CampanaEntrevistadoresAPIView,
     CampanaEliminarEntrevistadorAPIView,
-    SolicitarRecuperacionEmailAPIView,
-    VerificarRecuperacionEmailAPIView,
-    RestablecerPasswordEmailAPIView,
     UpgradePlanAPIView,
 )
 
@@ -30,13 +33,13 @@ urlpatterns = [
     path('api/v1/campana/upgrade/', UpgradePlanAPIView.as_view(), name='campana-upgrade-v1'),
     path('api/campana/upgrade/', UpgradePlanAPIView.as_view(), name='campana-upgrade'),
 
-    # Recuperación de Contraseña vía Correo Electrónico (SMTP)
-    path('api/v1/auth/password/solicitar/', SolicitarRecuperacionEmailAPIView.as_view(), name='auth-password-solicitar-v1'),
-    path('api/auth/password/solicitar/', SolicitarRecuperacionEmailAPIView.as_view(), name='auth-password-solicitar'),
-    path('api/v1/auth/password/verificar/', VerificarRecuperacionEmailAPIView.as_view(), name='auth-password-verificar-v1'),
-    path('api/auth/password/verificar/', VerificarRecuperacionEmailAPIView.as_view(), name='auth-password-verificar'),
-    path('api/v1/auth/password/restablecer/', RestablecerPasswordEmailAPIView.as_view(), name='auth-password-restablecer-v1'),
-    path('api/auth/password/restablecer/', RestablecerPasswordEmailAPIView.as_view(), name='auth-password-restablecer'),
+    # Gestor de Plantillas (Responsabilidades, Censura de Cédula, Habeas Data Ley 1581 y Endpoint Android)
+    path('api/v1/plantillas/activa/', PlantillaActivaAndroidAPIView.as_view(), name='plantillas-activa-v1'),
+    path('api/plantillas/activa/', PlantillaActivaAndroidAPIView.as_view(), name='plantillas-activa'),
+    path('api/v1/plantillas/', PlantillaEncuestaAPIView.as_view(), name='plantillas-list-v1'),
+    path('api/plantillas/', PlantillaEncuestaAPIView.as_view(), name='plantillas-list'),
+    path('api/v1/plantillas/<uuid:plantilla_id>/', PlantillaEncuestaAPIView.as_view(), name='plantillas-detail-v1'),
+    path('api/plantillas/<uuid:plantilla_id>/', PlantillaEncuestaAPIView.as_view(), name='plantillas-detail'),
     # Gestión Simplificada de Entrevistadores (Activos y Enlaces en Espera)
     path('api/v1/campana/<str:campana_id>/entrevistadores/', CampanaEntrevistadoresAPIView.as_view(), name='campana-entrevistadores-id-v1'),
     path('api/v1/campana/entrevistadores/', CampanaEntrevistadoresAPIView.as_view(), name='campana-entrevistadores-v1'),
@@ -66,6 +69,18 @@ urlpatterns = [
     path('api/v1/auth/login/', LoginUsuarioAPIView.as_view(), name='auth-login-v1'),
     path('api/auth/login/', LoginUsuarioAPIView.as_view(), name='auth-login'),
 
+    # Recuperación de Contraseña por Correo (Gmail SMTP)
+    path('api/v1/auth/recuperar-password/', SolicitarRecuperacionEmailAPIView.as_view(), name='auth-recuperar-password-v1'),
+    path('api/auth/recuperar-password/', SolicitarRecuperacionEmailAPIView.as_view(), name='auth-recuperar-password'),
+    path('api/v1/auth/confirmar-cambio-password/', RestablecerPasswordEmailAPIView.as_view(), name='auth-confirmar-cambio-password-v1'),
+    path('api/auth/confirmar-cambio-password/', RestablecerPasswordEmailAPIView.as_view(), name='auth-confirmar-cambio-password'),
+    path('api/v1/auth/password/solicitar/', SolicitarRecuperacionEmailAPIView.as_view(), name='auth-password-solicitar-v1'),
+    path('api/auth/password/solicitar/', SolicitarRecuperacionEmailAPIView.as_view(), name='auth-password-solicitar'),
+    path('api/v1/auth/password/verificar/', VerificarRecuperacionEmailAPIView.as_view(), name='auth-password-verificar-v1'),
+    path('api/auth/password/verificar/', VerificarRecuperacionEmailAPIView.as_view(), name='auth-password-verificar'),
+    path('api/v1/auth/password/restablecer/', RestablecerPasswordEmailAPIView.as_view(), name='auth-password-restablecer-v1'),
+    path('api/auth/password/restablecer/', RestablecerPasswordEmailAPIView.as_view(), name='auth-password-restablecer'),
+
     # Autenticación por Código SMS (OTP de 6 dígitos)
     path('api/v1/auth/sms/solicitar/', SolicitarCodigoSMSAPIView.as_view(), name='sms-solicitar-v1'),
     path('api/auth/sms/solicitar/', SolicitarCodigoSMSAPIView.as_view(), name='sms-solicitar'),
@@ -92,8 +107,13 @@ urlpatterns = [
     path('api/v1/geosearch/', GeoSearchAPIView.as_view(), name='geosearch-v1'),
     path('api/geosearch/', GeoSearchAPIView.as_view(), name='geosearch'),
 
-    # Ingesta inmutable de encuestas con Kafka streaming
+    # Mapa Único Maestro por API (GET filtrado por campana_id) e ingesta desde móvil (POST)
+    path('api/v1/surveys/', SurveyCreateAPIView.as_view(), name='survey-create-v1'),
     path('api/surveys/', SurveyCreateAPIView.as_view(), name='survey-create'),
+
+    # Sincronización por lotes desde la App Móvil Android (Offline -> Nube)
+    path('api/v1/surveys/sync-batch/', SurveyBatchSyncAPIView.as_view(), name='survey-sync-batch-v1'),
+    path('api/surveys/sync-batch/', SurveyBatchSyncAPIView.as_view(), name='survey-sync-batch'),
 
     # Baja inmediata y revocación de encuestador (liberación de cupo)
     path('api/interviewers/<uuid:interviewer_id>/', InterviewerDeleteAPIView.as_view(), name='interviewer-delete'),

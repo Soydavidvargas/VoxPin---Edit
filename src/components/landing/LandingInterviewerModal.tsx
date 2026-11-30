@@ -99,17 +99,6 @@ export const LandingInterviewerModal: React.FC<LandingInterviewerModalProps> = (
     try {
       const res = await completarInvitacion(cleanToken, fullName);
       if (res.success && res.encuestador) {
-        // Guardar contexto del encuestador para respetar privacidad del administrador
-        try {
-          if (res.proyecto?.director) {
-            localStorage.setItem('votality_encuestador_admin_name', res.proyecto.director);
-          }
-          localStorage.setItem('votality_encuestador_departamento', departamento);
-          localStorage.setItem('votality_encuestador_municipio', municipio);
-        } catch (e) {
-          console.error(e);
-        }
-
         onJoined({
           id: res.encuestador.id,
           name: fullName,
@@ -167,8 +156,8 @@ export const LandingInterviewerModal: React.FC<LandingInterviewerModalProps> = (
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 sm:p-6 overflow-y-auto space-y-4">
-          <div className="p-3 bg-[#111111] border border-[#262626] rounded-sm text-xs font-mono text-[#aaaaaa] leading-relaxed">
-            Ingresa tus datos personales y el token único generado por el Administrador de tu campaña (Plan Premium, Campañas Comunales, Municipales, Departamentales o Empresariales).
+          <div className="p-3 bg-[#111111] border border-[#00FF85]/30 rounded-sm text-xs font-mono text-[#cccccc] leading-relaxed">
+            <strong className="text-[#00FF85]">APP MÓVIL ANDROID OBLIGATORIA:</strong> Vincula tu token de invitación aquí y continúa la recolección offline en terreno desde la <strong className="text-white">App Android Votality</strong> (sincronización por lotes hacia la nube). El portal Web es exclusivo para Administradores.
           </div>
 
           {errorMessage && (

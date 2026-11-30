@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import unicodedata
+import uuid
 from django.utils import timezone
 from django.conf import settings
 from django.core.mail import send_mail
@@ -34,13 +35,21 @@ from .models import (
     Barrio,
     Usuario,
     Campana,
+    Encuesta,
     AsignacionEncuestador,
     InvitacionEncuestador,
     CodigoSMS,
     CodigoEmail,
     TokenRecuperacionEmail,
     TipoPlan,
+    Plantilla,
+    PlantillaEncuesta,
+    CAMPOS_NATIVOS_BASE,
+    DEFAULT_HABEAS_DATA_LEY_1581,
+    enmascarar_dato_sensible,
+    normalizar_campos_plantilla,
 )
+from .serializers import PlantillaSerializer
 from .kafka_streaming import get_kafka_producer, KAFKA_TOPIC_PINES
 from .address_parser import (
     parse_colombian_address,
@@ -79,22 +88,85 @@ class SingleSessionEnforcedView(views.APIView):
 
 class SurveyCreateAPIView(SingleSessionEnforcedView):
     """
-    POST: Ingesta de nueva encuesta georreferenciada.
-    Flujo:
-    1. Valida cuota de pines (Plan Free máx. 100).
-    2. Valida unicidad espacial PostGIS: Point(lat, lng).
-    3. Persiste registro inmutable.
-    4. Publica evento en topic de Apache Kafka 'votality-pines'.
+    GET: Mapa Único Maestro por API — devuelve únicamente los pines vinculados a `campana_id`
+         aplicando censura automática a los campos sensibles marcados en la plantilla activa.
+    POST: Ingesta de nueva encuesta georreferenciada (desde App Móvil Android).
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    def get(self, request, *args, **kwargs):
+        campana_id = (
+            request.GET.get('campana_id')
+            or request.GET.get('campaignId')
+            or request.headers.get('X-Campaign-Id')
+        )
+        if not campana_id and hasattr(request.user, 'campana_administrada'):
+            campana_id = str(request.user.campana_administrada.id)
+
+        if not campana_id:
+            return Response(
+                {"success": True, "campana_id": None, "results": []},
+                status=status.HTTP_200_OK
+            )
+
+        qs = Encuesta.objects.filter(campana_id=campana_id).select_related('encuestador', 'campana', 'plantilla').order_by('-creado_el')
+        plantilla_activa = Plantilla.objects.filter(campana_id=campana_id, activa=True).first()
+
+        results = []
+        for enc in qs:
+            plantilla_ref = enc.plantilla or plantilla_activa
+            censurados = plantilla_ref.campos_censurados() if plantilla_ref else {'cedula'}
+
+            answers = dict(enc.respuestas_personalizadas or {})
+            for key in list(answers.keys()):
+                if key.lower() in censurados:
+                    answers[key] = enmascarar_dato_sensible(answers[key], key)
+
+            cedula_val = enc.cedula or answers.get('cedula', '')
+            if 'cedula' in censurados and cedula_val:
+                cedula_val = enmascarar_dato_sensible(cedula_val, 'cedula')
+
+            direccion_val = enc.direccion
+            if 'direccion' in censurados and direccion_val:
+                direccion_val = enmascarar_dato_sensible(direccion_val, 'direccion')
+
+            results.append({
+                "id": str(enc.id),
+                "campaignId": str(enc.campana_id),
+                "plantillaId": str(plantilla_ref.id) if plantilla_ref else None,
+                "name": enmascarar_dato_sensible(enc.nombre_completo, 'nombre') if 'nombre' in censurados else enc.nombre_completo,
+                "cedula": cedula_val,
+                "address": direccion_val,
+                "lat": enc.coordenadas.y if enc.coordenadas else 0.0,
+                "lng": enc.coordenadas.x if enc.coordenadas else 0.0,
+                "answers": answers,
+                "habeasDataAceptado": enc.habeas_data_aceptado,
+                "surveyorId": str(enc.encuestador_id) if enc.encuestador_id else "",
+                "surveyorName": (enc.encuestador.get_full_name() or enc.encuestador.username) if enc.encuestador else "Encuestador Android",
+                "createdAt": enc.creado_el.isoformat(),
+            })
+
+        return Response(
+            {"success": True, "campana_id": str(campana_id), "total": len(results), "results": results},
+            status=status.HTTP_200_OK
+        )
+
     def post(self, request, *args, **kwargs):
         data = request.data
-        campaign_id = data.get('campaign_id')
-        campaign = get_object_or_404(Campaign, id=campaign_id)
+        campaign_id = data.get('campaign_id') or data.get('campana_id') or data.get('campaignId')
+        campaign = Campaign.objects.filter(id=campaign_id).first()
+        if not campaign:
+            campana_legacy = Campana.objects.filter(id=campaign_id).first()
+            if campana_legacy:
+                campaign, _ = Campaign.objects.get_or_create(
+                    id=campaign_id,
+                    defaults={'name': campana_legacy.nombre, 'owner': request.user if request.user.is_authenticated else None}
+                )
+            else:
+                campaign = get_object_or_404(Campaign, id=campaign_id)
 
         # Regla: encuestador debe pertenecer a la campaña
-        if request.user.role == UserRole.ENCUESTADOR and request.user.assigned_campaign_id != campaign.id:
+        if request.user.is_authenticated and request.user.role == UserRole.ENCUESTADOR and request.user.assigned_campaign_id != campaign.id:
             return Response(
                 {"detail": "No estás autorizado para enviar encuestas a esta campaña."},
                 status=status.HTTP_403_FORBIDDEN
@@ -102,8 +174,8 @@ class SurveyCreateAPIView(SingleSessionEnforcedView):
 
         # Extracción y validación de coordenadas WGS84
         try:
-            latitude = float(data.get('latitude'))
-            longitude = float(data.get('longitude'))
+            latitude = float(data.get('latitude', data.get('lat', 0)))
+            longitude = float(data.get('longitude', data.get('lng', 0)))
             # PostGIS Point espera (x=longitud, y=latitud)
             location_point = Point(longitude, latitude, srid=4326)
         except (TypeError, ValueError):
@@ -128,9 +200,12 @@ class SurveyCreateAPIView(SingleSessionEnforcedView):
                 status=status.HTTP_409_CONFLICT
             )
 
-        respondent_name = data.get('respondent_name', '').strip()
-        residential_address = data.get('residential_address', '').strip()
+        respondent_name = str(data.get('respondent_name') or data.get('name') or '').strip()
+        residential_address = str(data.get('residential_address') or data.get('address') or data.get('direccion') or '').strip()
         answers_payload = data.get('answers', {})
+        cedula_val = str(data.get('cedula') or answers_payload.get('cedula') or '').strip()
+        habeas_ok = bool(data.get('habeas_data_aceptado') or data.get('habeasDataAceptado') or True)
+        plantilla_id = data.get('plantilla_id') or data.get('plantillaId')
 
         if not respondent_name or not residential_address:
             return Response(
@@ -146,12 +221,32 @@ class SurveyCreateAPIView(SingleSessionEnforcedView):
                 survey = SurveyRecord.objects.create(
                     campaign=campaign,
                     census_sector=census_sector,
-                    surveyor=request.user,
+                    surveyor=request.user if request.user.is_authenticated else None,
                     respondent_name=respondent_name,
                     residential_address=residential_address,
                     location=location_point,
                     answers=answers_payload,
                 )
+
+                campana_obj = Campana.objects.filter(id=campaign_id).first()
+                if campana_obj:
+                    plantilla_obj = (
+                        Plantilla.objects.filter(id=plantilla_id).first()
+                        if plantilla_id
+                        else Plantilla.objects.filter(campana=campana_obj, activa=True).first()
+                    )
+                    Encuesta.objects.create(
+                        campana=campana_obj,
+                        encuestador=request.user if request.user.is_authenticated else None,
+                        plantilla=plantilla_obj,
+                        nombre_completo=respondent_name,
+                        cedula=cedula_val,
+                        direccion=residential_address,
+                        coordenadas=location_point,
+                        respuestas_personalizadas=answers_payload,
+                        habeas_data_aceptado=habeas_ok,
+                        plan_origen='web_admin_cloud',
+                    )
 
                 # Regla 4.4: Streaming con Kafka
                 event_payload = {
@@ -1297,247 +1392,13 @@ class CampanaEliminarEntrevistadorAPIView(views.APIView):
 
 
 # ==============================================================================
-# RECUPERACIÓN DE CONTRASEÑA VÍA CORREO ELECTRÓNICO (SMTP NATIVO DJANGO)
-# ==============================================================================
-
-class SolicitarRecuperacionEmailAPIView(views.APIView):
-    """
-    POST /api/v1/auth/password/solicitar/
-    Genera y envía un código de verificación OTP de 6 dígitos al correo electrónico del usuario vía SMTP nativo o Console.
-    """
-    permission_classes = [permissions.AllowAny]
-
-    def post(self, request, *args, **kwargs):
-        email_raw = request.data.get('email', '').strip().lower()
-        if not email_raw or '@' not in email_raw:
-            return Response(
-                {"error": "Por favor ingresa un correo electrónico válido.", "detail": "Por favor ingresa un correo electrónico válido."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Respuesta genérica por seguridad
-        mensaje_exito = "Si el correo está registrado, recibirás un código de recuperación en breve."
-
-        # 1. Verificar si el usuario existe
-        usuario = Usuario.objects.filter(email=email_raw).first()
-        if not usuario:
-            return Response({"detail": mensaje_exito, "success": True, "mensaje": mensaje_exito}, status=status.HTTP_200_OK)
-
-        # 2. Generar código OTP de 6 dígitos con 15 minutos de validez
-        codigo_obj = CodigoEmail.generar_codigo(email_raw, motivo='RECUPERACION', minutos_expiracion=15)
-        codigo = codigo_obj.codigo
-
-        # Guardar o actualizar token en base de datos
-        TokenRecuperacionEmail.objects.update_or_create(
-            usuario=usuario,
-            defaults={'codigo': codigo, 'usado': False}
-        )
-
-        # 3. Intentar despacho de correo
-        nombre_usuario = usuario.get_full_name() or usuario.first_name or usuario.username or "Usuario"
-        asunto = f"Código de recuperación: {codigo} - Votality"
-        cuerpo = f"""Hola {nombre_usuario},
-
-Tu código de recuperación es: {codigo}
-
-Tiene una vigencia de 15 minutos. Si no realizaste esta solicitud, puedes ignorar este mensaje con seguridad.
-
-Equipo Votality SIG
-"""
-
-        try:
-            send_mail(
-                subject=asunto,
-                message=cuerpo,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[email_raw],
-                fail_silently=False,
-            )
-            logger.info(f"[EMAIL OTP] Código de recuperación enviado a {email_raw}")
-        except Exception as e:
-            logger.error(f"[EMAIL OTP] Error despachando correo SMTP a {email_raw}: {e}")
-            print(f"Error despachando correo SMTP: {e}")
-            return Response({
-                "success": False,
-                "detail": "Error de conexión con el servidor de correo. Verifica la configuración SMTP.",
-                "error": "Error de conexión con el servidor de correo. Verifica la configuración SMTP.",
-                "debug_error": str(e)
-            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-        return Response({
-            "success": True,
-            "detail": mensaje_exito,
-            "mensaje": mensaje_exito,
-            "email": email_raw,
-            "expira_en_minutos": 15,
-            "correo_enviado": True
-        }, status=status.HTTP_200_OK)
-
-
-@api_view(['POST'])
-@permission_classes([permissions.AllowAny])
-def solicitar_recuperacion(request):
-    """
-    Vista funcional para solicitar recuperación de contraseña con captura de excepciones SMTP.
-    Permite alternar de forma transparente entre SMTP nativo y modo Consola según EMAIL_BACKEND.
-    """
-    email = request.data.get('email', '').strip().lower()
-    
-    # 1. Verificar si el usuario existe
-    usuario = Usuario.objects.filter(email=email).first()
-    
-    # Respuesta genérica por seguridad
-    mensaje_exito = "Si el correo está registrado, recibirás un código de recuperación en breve."
-
-    if not usuario:
-        return Response({"detail": mensaje_exito}, status=status.HTTP_200_OK)
-
-    # 2. Generar código OTP de 6 dígitos
-    codigo = f"{random.randint(100000, 999999)}"
-    
-    # Guardar o actualizar token en base de datos
-    TokenRecuperacionEmail.objects.update_or_create(
-        usuario=usuario,
-        defaults={'codigo': codigo, 'usado': False}
-    )
-    CodigoEmail.generar_codigo(email, motivo='RECUPERACION', minutos_expiracion=15)
-
-    # 3. Intentar despacho de correo
-    asunto = f"Código de recuperación: {codigo} - Votality"
-    cuerpo = f"Hola {usuario.get_full_name() or 'Usuario'},\n\nTu código de recuperación es: {codigo}\n\nTiene una vigencia de 15 minutos."
-
-    try:
-        send_mail(
-            asunto,
-            cuerpo,
-            settings.DEFAULT_FROM_EMAIL,
-            [email],
-            fail_silently=False,
-        )
-    except Exception as e:
-        print(f"Error despachando correo SMTP: {e}")
-        # En caso de error de conexión en desarrollo, permitir que no colapse la app
-        return Response({
-            "detail": "Error de conexión con el servidor de correo. Verifica la configuración SMTP.",
-            "debug_error": str(e)
-        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-    return Response({"detail": mensaje_exito}, status=status.HTTP_200_OK)
-
-
-class VerificarRecuperacionEmailAPIView(views.APIView):
-    """
-    POST /api/v1/auth/password/verificar/
-    Verifica que el código OTP ingresado coincida con el generado para el correo y esté vigente.
-    """
-    permission_classes = [permissions.AllowAny]
-
-    def post(self, request, *args, **kwargs):
-        email = request.data.get('email', '').strip().lower()
-        codigo = request.data.get('codigo', '').strip()
-
-        if not email or '@' not in email:
-            return Response(
-                {"error": "Correo electrónico inválido."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if not codigo or len(codigo) != 6:
-            return Response(
-                {"error": "El código debe contener exactamente 6 dígitos."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        codigo_obj = CodigoEmail.objects.filter(
-            email=email,
-            codigo=codigo,
-            motivo='RECUPERACION',
-            usado=False,
-            expira_el__gte=timezone.now()
-        ).first()
-
-        if not codigo_obj:
-            expirado = CodigoEmail.objects.filter(email=email, codigo=codigo, motivo='RECUPERACION').first()
-            if expirado and expirado.usado:
-                msg = "Este código ya fue utilizado. Por favor solicita uno nuevo."
-            elif expirado and expirado.ha_expirado:
-                msg = "El código ha expirado (validez de 15 minutos). Por favor solicita uno nuevo."
-            else:
-                msg = "El código ingresado es incorrecto o no corresponde a este correo."
-            return Response({"success": False, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
-
-        return Response({
-            "success": True,
-            "mensaje": "Código verificado correctamente. Ya puedes ingresar tu nueva contraseña."
-        }, status=status.HTTP_200_OK)
-
-
-class RestablecerPasswordEmailAPIView(views.APIView):
-    """
-    POST /api/v1/auth/password/restablecer/
-    Restablece la contraseña del usuario tras validar y consumir el código OTP de un solo uso.
-    """
-    permission_classes = [permissions.AllowAny]
-
-    def post(self, request, *args, **kwargs):
-        email = request.data.get('email', '').strip().lower()
-        codigo = request.data.get('codigo', '').strip()
-        nueva_clave = request.data.get('nueva_clave', '').strip() or request.data.get('nueva_contrasena', '').strip() or request.data.get('password', '').strip()
-        confirmar_clave = request.data.get('confirmar_clave', '').strip() or request.data.get('confirm_password', '').strip()
-
-        if not email or '@' not in email:
-            return Response({"error": "Correo electrónico inválido."}, status=status.HTTP_400_BAD_REQUEST)
-
-        if not codigo or len(codigo) != 6:
-            return Response({"error": "El código debe contener exactamente 6 dígitos."}, status=status.HTTP_400_BAD_REQUEST)
-
-        if not nueva_clave or len(nueva_clave) < 6:
-            return Response({"error": "La nueva contraseña debe tener al menos 6 caracteres."}, status=status.HTTP_400_BAD_REQUEST)
-
-        if confirmar_clave and nueva_clave != confirmar_clave:
-            return Response({"error": "Las contraseñas no coinciden."}, status=status.HTTP_400_BAD_REQUEST)
-
-        with transaction.atomic():
-            codigo_obj = CodigoEmail.objects.select_for_update().filter(
-                email=email,
-                codigo=codigo,
-                motivo='RECUPERACION',
-                usado=False,
-                expira_el__gte=timezone.now()
-            ).first()
-
-            if not codigo_obj:
-                return Response({
-                    "error": "El código no es válido o ya fue consumido. Solicita uno nuevo."
-                }, status=status.HTTP_400_BAD_REQUEST)
-
-            usuario = Usuario.objects.filter(email=email).first()
-            if not usuario:
-                return Response({"error": "Usuario no encontrado."}, status=status.HTTP_404_NOT_FOUND)
-
-            # Consumir el código OTP de un solo uso
-            codigo_obj.usado = True
-            codigo_obj.save(update_fields=['usado'])
-
-            # Cambiar contraseña y renovar token de sesión
-            usuario.set_password(nueva_clave)
-            usuario.active_session_token = f"tok_live_{uuid.uuid4().hex}"
-            usuario.save()
-
-            return Response({
-                "success": True,
-                "mensaje": "Tu contraseña ha sido restablecida exitosamente. Ya puedes iniciar sesión con tus nuevas credenciales."
-            }, status=status.HTTP_200_OK)
-
-
-# ==============================================================================
-# AUTENTICACIÓN POR CÓDIGO SMS (OTP DE 6 DÍGITOS)
+# AUTENTICACIÓN POR CÓDIGO SMS (SOLO REGISTRO / LOGIN - SIN RECUPERACIÓN)
 # ==============================================================================
 
 class SolicitarCodigoSMSAPIView(views.APIView):
     """
     POST /api/v1/auth/sms/solicitar/
-    Genera y envía un código SMS OTP de 6 dígitos para Registro, Inicio de Sesión o Recuperación de Contraseña.
+    Genera y envía un código SMS OTP de 6 dígitos para Registro o Inicio de Sesión.
     Expira en 5 minutos e invalida códigos anteriores pendientes.
     """
     permission_classes = [permissions.AllowAny]
@@ -1546,9 +1407,9 @@ class SolicitarCodigoSMSAPIView(views.APIView):
         telefono_raw = request.data.get('telefono', '').strip()
         motivo = request.data.get('motivo', 'LOGIN').strip().upper()
 
-        if motivo not in ['REGISTRO', 'LOGIN', 'RECUPERACION']:
+        if motivo not in ['REGISTRO', 'LOGIN']:
             return Response(
-                {"error": "Motivo inválido. Debe ser 'REGISTRO', 'LOGIN' o 'RECUPERACION'."},
+                {"error": "Motivo inválido. Debe ser 'REGISTRO' o 'LOGIN'."},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -1560,15 +1421,14 @@ class SolicitarCodigoSMSAPIView(views.APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Si el motivo es LOGIN o RECUPERACION, verificar existencia de cuenta
-        if motivo in ['LOGIN', 'RECUPERACION']:
+        # Si el motivo es LOGIN, verificar existencia de cuenta
+        if motivo == 'LOGIN':
             ultimos_digitos = telefono[-10:] if len(telefono) >= 10 else telefono
             usuario_existe = Usuario.objects.filter(telefono=telefono).exists() or Usuario.objects.filter(telefono__endswith=ultimos_digitos).exists()
             if not usuario_existe:
-                msg = "No existe una cuenta registrada con este número de teléfono para restablecer contraseña." if motivo == 'RECUPERACION' else "No existe una cuenta registrada con este número. Por favor selecciona 'Registrarse'."
                 return Response({
                     "success": False,
-                    "error": msg,
+                    "error": "No existe una cuenta registrada con este número. Por favor selecciona 'Registrarse'.",
                     "existe": False
                 }, status=status.HTTP_404_NOT_FOUND)
 
@@ -1583,7 +1443,6 @@ class SolicitarCodigoSMSAPIView(views.APIView):
             "telefono": telefono,
             "motivo": motivo,
             "expira_en_minutos": 5,
-            # En entorno local/desarrollo devolvemos demo_codigo para facilitar pruebas directas
             "codigo_demo": codigo_obj.codigo
         }, status=status.HTTP_200_OK)
 
@@ -1591,8 +1450,7 @@ class SolicitarCodigoSMSAPIView(views.APIView):
 class VerificarCodigoSMSAPIView(views.APIView):
     """
     POST /api/v1/auth/sms/verificar/
-    Verifica el código SMS OTP de 6 dígitos, consume el token y crea o inicia la sesión de usuario,
-    o permite reestablecer la contraseña si el motivo es RECUPERACION.
+    Verifica el código SMS OTP de 6 dígitos, consume el token y crea o inicia la sesión de usuario.
     """
     permission_classes = [permissions.AllowAny]
 
@@ -1602,9 +1460,11 @@ class VerificarCodigoSMSAPIView(views.APIView):
         motivo = request.data.get('motivo', 'LOGIN').strip().upper()
         nombre = request.data.get('nombre', '').strip()
         tipo_plan = request.data.get('tipo_plan', '').strip().upper()
-        nueva_clave = request.data.get('nueva_clave', '').strip() or request.data.get('nueva_contrasena', '').strip() or request.data.get('password', '').strip()
 
         telefono = re.sub(r'[^\d+]', '', telefono_raw)
+
+        if motivo not in ['REGISTRO', 'LOGIN']:
+            return Response({"error": "Motivo no permitido."}, status=status.HTTP_400_BAD_REQUEST)
 
         if not codigo or len(codigo) != 6:
             return Response(
@@ -1613,7 +1473,6 @@ class VerificarCodigoSMSAPIView(views.APIView):
             )
 
         with transaction.atomic():
-            # Buscar código activo y no expirado
             codigo_obj = CodigoSMS.objects.select_for_update().filter(
                 telefono=telefono,
                 codigo=codigo,
@@ -1623,7 +1482,6 @@ class VerificarCodigoSMSAPIView(views.APIView):
             ).first()
 
             if not codigo_obj:
-                # Comprobar si existe pero ya expiró o fue usado
                 expirado = CodigoSMS.objects.filter(telefono=telefono, codigo=codigo, motivo=motivo).first()
                 if expirado and expirado.usado:
                     msg = "Este código ya fue utilizado. Por favor solicita uno nuevo."
@@ -1633,37 +1491,12 @@ class VerificarCodigoSMSAPIView(views.APIView):
                     msg = "Código incorrecto o no coincide con el número solicitado."
                 return Response({"success": False, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
 
-            # Consumir código de un solo uso
             codigo_obj.usado = True
             codigo_obj.save(update_fields=['usado'])
 
             session_token = f"tok_live_{uuid.uuid4().hex}"
 
-            # Resolver según motivo
-            if motivo == 'RECUPERACION':
-                ultimos_digitos = telefono[-10:] if len(telefono) >= 10 else telefono
-                usuario = Usuario.objects.filter(telefono=telefono).first() or Usuario.objects.filter(telefono__endswith=ultimos_digitos).first()
-                if not usuario:
-                    return Response({"error": "Usuario no encontrado para este número."}, status=status.HTTP_404_NOT_FOUND)
-                if nueva_clave:
-                    if len(nueva_clave) < 6:
-                        return Response({"error": "La nueva contraseña debe tener al menos 6 caracteres."}, status=status.HTTP_400_BAD_REQUEST)
-                    usuario.set_password(nueva_clave)
-                usuario.active_session_token = session_token
-                usuario.save()
-                return Response({
-                    "success": True,
-                    "mensaje": "Contraseña reestablecida exitosamente. Ya puedes iniciar sesión.",
-                    "user": {
-                        "id": str(usuario.id),
-                        "name": usuario.first_name or usuario.username,
-                        "phone": usuario.telefono,
-                        "role": usuario.rol,
-                        "sessionToken": usuario.active_session_token
-                    }
-                }, status=status.HTTP_200_OK)
-
-            elif motivo == 'REGISTRO':
+            if motivo == 'REGISTRO':
                 usuario = Usuario.objects.filter(telefono=telefono).first()
                 if not usuario:
                     base_name = re.sub(r'[^a-zA-Z0-9]', '', str(nombre or 'vox').lower().strip())[:10] or "user"
@@ -1866,6 +1699,16 @@ class LoginUsuarioAPIView(views.APIView):
         if not usuario or not usuario.check_password(password):
             return Response({"error": "Credenciales inválidas. Verifica tu correo y contraseña."}, status=status.HTTP_401_UNAUTHORIZED)
 
+        # Separación estricta de roles: Web es exclusivo para Administrador / Director
+        client_platform = (request.headers.get('X-Client-Platform') or request.data.get('client_platform') or 'web').strip().lower()
+        if client_platform == 'web' and usuario.rol == 'ENCUESTADOR' and not usuario.is_superuser:
+            return Response(
+                {
+                    "error": "Acceso restringido en Web: los Encuestadores de campo deben operar exclusivamente desde la aplicación móvil Android de Votality."
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         session_token = f"tok_live_{uuid.uuid4().hex}"
         usuario.active_session_token = session_token
         usuario.save(update_fields=['active_session_token'])
@@ -1975,6 +1818,275 @@ class LoginUsuarioAPIView(views.APIView):
                 "proyecto_nombre": proyecto_nombre
             }
         }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# RECUPERACIÓN DE CONTRASEÑA POR EMAIL OTP (GMAIL SMTP - votalitynotify@gmail.com)
+# ==============================================================================
+
+class SolicitarRecuperacionEmailAPIView(views.APIView):
+    """
+    POST /api/v1/auth/recuperar-password/ (y alias /api/v1/auth/password/solicitar/)
+    Genera y envía un código OTP de 6 dígitos al correo electrónico del usuario vía Gmail SMTP (votalitynotify@gmail.com).
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        email_raw = request.data.get('email', '').strip().lower()
+        if not email_raw or '@' not in email_raw:
+            return Response(
+                {"success": False, "error": "Por favor ingresa un correo electrónico válido.", "detail": "Por favor ingresa un correo electrónico válido."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        mensaje_exito = "Si el correo está registrado, recibirás un código de recuperación en breve."
+
+        usuario = Usuario.objects.filter(email=email_raw).first()
+        if not usuario:
+            usuario = Usuario.objects.filter(username=email_raw).first()
+
+        if not usuario:
+            return Response({
+                "success": True,
+                "message": "Código enviado",
+                "mensaje": mensaje_exito,
+                "detail": mensaje_exito
+            }, status=status.HTTP_200_OK)
+
+        codigo_obj = CodigoEmail.generar_codigo(email_raw, motivo='RECUPERACION', minutos_expiracion=15)
+        codigo = codigo_obj.codigo
+
+        TokenRecuperacionEmail.objects.update_or_create(
+            usuario=usuario,
+            defaults={'codigo': codigo, 'usado': False}
+        )
+
+        nombre_usuario = usuario.get_full_name() or usuario.first_name or usuario.username or "Usuario"
+        client_origin = (
+            getattr(settings, 'FRONTEND_URL', None)
+            or os.environ.get('FRONTEND_URL')
+            or request.headers.get('Origin')
+            or request.headers.get('Referer')
+            or 'http://localhost:5173'
+        )
+        if isinstance(client_origin, str):
+            client_origin = client_origin.rstrip('/').split('?')[0].split('#')[0]
+        else:
+            client_origin = 'http://localhost:5173'
+
+        enlace_directo = f"{client_origin}/?reset=1&email={email_raw}&codigo={codigo}"
+
+        asunto = f"Código de recuperación: {codigo} - Votality"
+        cuerpo = f"""Hola {nombre_usuario},
+
+Has solicitado restablecer tu contraseña en la plataforma Votality SIG (Admin Cloud).
+
+Tu código de verificación de 6 dígitos es:
+{codigo}
+
+También puedes restablecer tu contraseña directamente ingresando en el siguiente enlace:
+{enlace_directo}
+
+Este código y enlace tienen una vigencia de 15 minutos. Si no realizaste esta solicitud, puedes ignorar este correo de forma segura.
+
+Atentamente,
+Equipo de Seguridad Votality SIG
+votalitynotify@gmail.com
+"""
+
+        html_cuerpo = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Recuperación de Contraseña - Votality</title>
+</head>
+<body style="background-color: #000000; color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 40px 20px;">
+  <div style="max-width: 520px; margin: 0 auto; background-color: #0a0a0a; border: 1px solid #262626; border-radius: 8px; padding: 32px;">
+    <div style="border-bottom: 1px solid #262626; padding-bottom: 20px; margin-bottom: 24px;">
+      <h1 style="color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: 3px; margin: 0; text-transform: uppercase;">VOTALITY</h1>
+      <p style="color: #737373; font-size: 11px; margin: 4px 0 0 0; text-transform: uppercase; letter-spacing: 1.5px;">Sistema de Inteligencia Electoral & Geoespacial</p>
+    </div>
+    <p style="color: #d4d4d4; font-size: 14px; line-height: 22px; margin: 0 0 20px 0;">
+      Hola <strong>{nombre_usuario}</strong>, has solicitado restablecer tu contraseña en Votality (Admin Cloud).
+    </p>
+    <p style="color: #d4d4d4; font-size: 14px; line-height: 22px; margin: 0 0 20px 0;">
+      Tu código de seguridad de 6 dígitos es:
+    </p>
+    <div style="background-color: #000000; border: 1px solid #404040; border-radius: 6px; padding: 20px; text-align: center; margin-bottom: 24px;">
+      <span style="font-family: monospace; font-size: 38px; font-weight: 800; letter-spacing: 8px; color: #00FF85; display: inline-block;">
+        {codigo}
+      </span>
+    </div>
+    <div style="text-align: center; margin: 24px 0;">
+      <a href="{enlace_directo}" style="background: #10b981; color: #000; font-weight: bold; padding: 12px 24px; border-radius: 6px; text-decoration: none; display: inline-block; font-size: 14px; letter-spacing: 0.5px;">
+        CAMBIAR MI CONTRASEÑA AHORA
+      </a>
+    </div>
+    <p style="color: #a3a3a3; font-size: 12px; line-height: 18px; margin: 0 0 16px 0;">
+      • Este código y enlace tienen una vigencia de <strong>15 minutos</strong>.<br/>
+      • Si no realizaste esta solicitud, puedes ignorar este correo de manera segura.
+    </p>
+    <div style="border-top: 1px solid #262626; padding-top: 20px; margin-top: 24px; text-align: center;">
+      <span style="font-size: 10px; color: #525252; font-family: monospace;">VOTALITY // PROTECCIÓN DE ACCESO SSL</span>
+    </div>
+  </div>
+</body>
+</html>"""
+
+        try:
+            from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'Votality <votalitynotify@gmail.com>')
+            send_mail(
+                subject=asunto,
+                message=cuerpo,
+                from_email=from_email,
+                recipient_list=[email_raw],
+                fail_silently=False,
+                html_message=html_cuerpo,
+            )
+            logger.info(f"[EMAIL OTP] Código de recuperación {codigo} enviado a {email_raw} vía SMTP ({from_email})")
+        except Exception as e:
+            logger.error(f"[EMAIL OTP] Error despachando correo SMTP a {email_raw}: {e}", exc_info=True)
+            print(f"[EMAIL OTP] Error despachando correo SMTP a {email_raw}: {e}")
+            return Response({
+                "success": False,
+                "detail": f"Error al enviar el correo vía SMTP: {str(e)}",
+                "error": "Error al conectar con el servidor de correo Gmail SMTP. Por favor intenta nuevamente.",
+                "debug_error": str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        return Response({
+            "success": True,
+            "message": "Código enviado",
+            "mensaje": mensaje_exito,
+            "detail": mensaje_exito,
+            "email": email_raw,
+            "expira_en_minutos": 15,
+            "correo_enviado": True
+        }, status=status.HTTP_200_OK)
+
+
+class VerificarRecuperacionEmailAPIView(views.APIView):
+    """
+    POST /api/v1/auth/password/verificar/
+    Verifica que el código OTP ingresado coincida con el generado para el correo y esté vigente.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        email = request.data.get('email', '').strip().lower()
+        codigo = request.data.get('codigo', '').strip()
+
+        if not email or '@' not in email:
+            return Response(
+                {"error": "Correo electrónico inválido."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not codigo or len(codigo) != 6:
+            return Response(
+                {"error": "El código debe contener exactamente 6 dígitos."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        codigo_obj = CodigoEmail.objects.filter(
+            email=email,
+            codigo=codigo,
+            motivo='RECUPERACION',
+            usado=False,
+            expira_el__gte=timezone.now()
+        ).first()
+
+        if not codigo_obj:
+            expirado = CodigoEmail.objects.filter(email=email, codigo=codigo, motivo='RECUPERACION').first()
+            if expirado and expirado.usado:
+                msg = "Este código ya fue utilizado. Por favor solicita uno nuevo."
+            elif expirado and expirado.ha_expirado:
+                msg = "El código ha expirado (validez de 15 minutos). Por favor solicita uno nuevo."
+            else:
+                msg = "El código ingresado es incorrecto o no corresponde a este correo."
+            return Response({"success": False, "error": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({
+            "success": True,
+            "mensaje": "Código verificado correctamente. Ya puedes ingresar tu nueva contraseña."
+        }, status=status.HTTP_200_OK)
+
+
+class RestablecerPasswordEmailAPIView(views.APIView):
+    """
+    POST /api/v1/auth/confirmar-cambio-password/ (y alias /api/v1/auth/password/restablecer/)
+    Restablece la contraseña del usuario tras validar y consumir el código OTP de un solo uso o token directo.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        email = request.data.get('email', '').strip().lower()
+        codigo = (
+            request.data.get('codigo', '').strip()
+            or request.data.get('token', '').strip()
+            or request.data.get('code', '').strip()
+        )
+        nueva_clave = (
+            request.data.get('nueva_contrasena', '').strip()
+            or request.data.get('nueva_clave', '').strip()
+            or request.data.get('password', '').strip()
+            or request.data.get('newPassword', '').strip()
+        )
+        confirmar_clave = (
+            request.data.get('confirmar_contrasena', '').strip()
+            or request.data.get('confirmar_clave', '').strip()
+            or request.data.get('confirm_password', '').strip()
+        )
+
+        if not email or '@' not in email:
+            return Response({"success": False, "error": "Correo electrónico inválido."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not codigo:
+            return Response({"success": False, "error": "El código o token de verificación es obligatorio."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not nueva_clave or len(nueva_clave) < 6:
+            return Response({"success": False, "error": "La nueva contraseña debe tener al menos 6 caracteres."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if confirmar_clave and nueva_clave != confirmar_clave:
+            return Response({"success": False, "error": "Las contraseñas no coinciden."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            codigo_obj = CodigoEmail.objects.select_for_update().filter(
+                email=email,
+                codigo=codigo,
+                motivo='RECUPERACION',
+                usado=False,
+                expira_el__gte=timezone.now()
+            ).first()
+
+            if not codigo_obj:
+                return Response({
+                    "success": False,
+                    "error": "El código no es válido, ha expirado o ya fue consumido. Solicita uno nuevo."
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            usuario = Usuario.objects.filter(email=email).first()
+            if not usuario:
+                usuario = Usuario.objects.filter(username=email).first()
+
+            if not usuario:
+                return Response({"success": False, "error": "Usuario no encontrado."}, status=status.HTTP_404_NOT_FOUND)
+
+            codigo_obj.usado = True
+            codigo_obj.save(update_fields=['usado'])
+
+            usuario.set_password(nueva_clave)
+            usuario.active_session_token = f"tok_live_{uuid.uuid4().hex}"
+            usuario.save()
+
+            return Response({
+                "success": True,
+                "message": "Contraseña actualizada exitosamente",
+                "mensaje": "Tu contraseña ha sido restablecida exitosamente. Ya puedes iniciar sesión con tus nuevas credenciales."
+            }, status=status.HTTP_200_OK)
+
+
+ConfirmarCambioPasswordAPIView = RestablecerPasswordEmailAPIView
 
 
 class DefinirProyectoAPIView(views.APIView):
@@ -2229,6 +2341,332 @@ class UpgradePlanAPIView(views.APIView):
 
         resultado = ascender_a_campana(usuario, tipo_plan_nuevo)
         return Response(resultado, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 20. SINCRONIZACIÓN POR LOTES (APP ANDROID -> API NUBE)
+# ==============================================================================
+
+class SurveyBatchSyncAPIView(views.APIView):
+    """
+    POST /api/v1/surveys/sync-batch/
+    Recibe lotes de encuestas recolectadas offline en la App Móvil Android y las persiste
+    en PostGIS vinculadas al campana_id correspondiente, validando Habeas Data obligatorio.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        campana_id = request.data.get('campana_id') or request.data.get('campaignId') or request.headers.get('X-Campaign-Id')
+        lote = request.data.get('encuestas') or request.data.get('surveys') or []
+
+        if not campana_id:
+            return Response({"error": "campana_id es obligatorio."}, status=status.HTTP_400_BAD_REQUEST)
+
+        campana = get_object_or_404(Campana, id=campana_id)
+        plantilla_activa = PlantillaEncuesta.objects.filter(campana=campana, activa=True).first()
+        requiere_habeas = plantilla_activa.habeas_data_obligatorio if plantilla_activa else True
+
+        creadas = []
+        rechazadas = []
+
+        for idx, item in enumerate(lote):
+            habeas_ok = bool(item.get('habeas_data_aceptado') or item.get('habeasDataAceptado'))
+            if requiere_habeas and not habeas_ok:
+                rechazadas.append({
+                    "index": idx,
+                    "error": "Cláusula Habeas Data (Ley 1581 de 2012) obligatoria antes de guardar."
+                })
+                continue
+
+            try:
+                lat = float(item.get('lat', item.get('latitude')))
+                lng = float(item.get('lng', item.get('longitude')))
+                punto = Point(lng, lat, srid=4326)
+                enc = Encuesta.objects.create(
+                    campana=campana,
+                    encuestador=request.user,
+                    plantilla=plantilla_activa,
+                    nombre_completo=str(item.get('name') or item.get('nombre_completo') or '').strip(),
+                    cedula=str(item.get('cedula') or (item.get('answers') or {}).get('cedula') or '').strip(),
+                    direccion=str(item.get('address') or item.get('direccion') or '').strip(),
+                    coordenadas=punto,
+                    respuestas_personalizadas=item.get('answers') or item.get('respuestas_personalizadas') or {},
+                    habeas_data_aceptado=habeas_ok,
+                    plan_origen='android_batch_sync',
+                )
+                creadas.append(str(enc.id))
+            except Exception as exc:
+                rechazadas.append({"index": idx, "error": str(exc)})
+
+        return Response({
+            "success": True,
+            "campana_id": str(campana.id),
+            "sincronizados": len(creadas),
+            "rechazados": len(rechazadas),
+            "ids": creadas,
+            "rechazos": rechazadas,
+        }, status=status.HTTP_201_CREATED)
+
+
+# ==============================================================================
+# 21. GESTOR DE PLANTILLAS (RESPONSABILIDADES, CENSURA DE CÉDULA Y HABEAS DATA)
+# ==============================================================================
+
+def serialize_plantilla(plantilla: Plantilla) -> dict:
+    return PlantillaSerializer(plantilla).data
+
+
+def _ensure_default_plantilla_for_campana(campana: Campana) -> list:
+    plantillas = list(Plantilla.objects.filter(campana=campana).order_by('-actualizada_el'))
+    if not plantillas:
+        default_tpl = Plantilla.objects.create(
+            campana=campana,
+            nombre="Plantilla Maestra Territorial",
+            responsabilidades=(
+                "Recolección en campo por encuestadores autorizados (App Android). "
+                "Finalidad estadística y de gestión territorial bajo custodia del Director de Campaña."
+            ),
+            campos=normalizar_campos_plantilla(CAMPOS_NATIVOS_BASE),
+            clausula_habeas_data=DEFAULT_HABEAS_DATA_LEY_1581,
+            habeas_data_obligatorio=True,
+            activa=True,
+        )
+        plantillas = [default_tpl]
+    return plantillas
+
+
+class PlantillaActivaAndroidAPIView(views.APIView):
+    """
+    GET /api/v1/plantillas/activa/?campana_id=...
+    Endpoint dedicado para la App Móvil Android: entrega el JSON completo de la plantilla activa
+    (responsabilidades, lista ordenada de campos nativos + personalizados y clausula_habeas_data)
+    para construir dinámicamente el formulario en terreno.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request, *args, **kwargs):
+        campana_id = (
+            request.GET.get('campana_id')
+            or request.GET.get('campaignId')
+            or request.headers.get('X-Campaign-Id')
+        )
+        campana = None
+        if campana_id:
+            try:
+                uuid_id = uuid.UUID(str(campana_id))
+                campana = Campana.objects.filter(id=uuid_id).first()
+            except (ValueError, TypeError, ValidationError):
+                campana = Campana.objects.filter(nombre__icontains=str(campana_id)).first()
+        elif request.user and request.user.is_authenticated:
+            if hasattr(request.user, 'campana_administrada'):
+                campana = request.user.campana_administrada
+            else:
+                asignacion = AsignacionEncuestador.objects.filter(
+                    encuestador=request.user, activo=True
+                ).select_related('campana').first()
+                if asignacion:
+                    campana = asignacion.campana
+
+        if not campana:
+            return Response(
+                {"success": False, "error": "Campaña no encontrada para obtener plantilla activa."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        _ensure_default_plantilla_for_campana(campana)
+        activa = Plantilla.objects.filter(campana=campana, activa=True).first() or Plantilla.objects.filter(campana=campana).first()
+        serialized = serialize_plantilla(activa)
+
+        return Response(
+            {
+                "success": True,
+                "campana_id": str(campana.id),
+                "plantilla": serialized,
+                "data": serialized,
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+class PlantillaEncuestaAPIView(views.APIView):
+    """
+    GET / POST / PUT / DELETE /api/v1/plantillas/
+    Administración en la nube de plantillas con responsabilidades, censura de datos sensibles
+    (ej. Cédula), activación única por campaña y cláusula obligatoria de Habeas Data (Ley 1581 de 2012).
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _resolve_campana(self, request):
+        campana_id = (
+            request.GET.get('campana_id')
+            or request.data.get('campana_id')
+            or request.data.get('campanaId')
+            or request.headers.get('X-Campaign-Id')
+        )
+        if campana_id:
+            try:
+                uuid_id = uuid.UUID(str(campana_id))
+                campana = Campana.objects.filter(id=uuid_id).first()
+                if campana:
+                    return campana
+            except (ValueError, TypeError, ValidationError):
+                campana = Campana.objects.filter(nombre__icontains=str(campana_id)).first()
+                if campana:
+                    return campana
+        if hasattr(request.user, 'campana_administrada') and request.user.campana_administrada:
+            return request.user.campana_administrada
+        campana = Campana.objects.filter(administrador=request.user).first() if request.user.is_authenticated else None
+        if campana:
+            return campana
+        return Campana.objects.first()
+
+    def _resolve_plantilla(self, plantilla_id):
+        if not plantilla_id:
+            return None
+        try:
+            uuid_id = uuid.UUID(str(plantilla_id))
+            plantilla = Plantilla.objects.filter(id=uuid_id).first()
+            if plantilla:
+                return plantilla
+        except (ValueError, TypeError, ValidationError):
+            pass
+        return Plantilla.objects.filter(id=plantilla_id).first()
+
+    def get(self, request, plantilla_id=None, *args, **kwargs):
+        if plantilla_id:
+            plantilla = self._resolve_plantilla(plantilla_id)
+            if not plantilla:
+                return Response({"success": False, "error": "Plantilla no encontrada."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"success": True, "data": serialize_plantilla(plantilla)},
+                status=status.HTTP_200_OK
+            )
+
+        campana = self._resolve_campana(request)
+        if not campana:
+            return Response({"success": True, "results": []}, status=status.HTTP_200_OK)
+
+        plantillas = _ensure_default_plantilla_for_campana(campana)
+        return Response({
+            "success": True,
+            "campana_id": str(campana.id),
+            "results": [serialize_plantilla(p) for p in plantillas],
+        }, status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            campana = self._resolve_campana(request)
+            if not campana:
+                return Response({"error": "Campaña no encontrada."}, status=status.HTTP_404_NOT_FOUND)
+
+            nombre = str(request.data.get('nombre', '')).strip()
+            responsabilidades = str(request.data.get('responsabilidades', '')).strip()
+            if not nombre or not responsabilidades:
+                return Response(
+                    {"error": "El nombre de la plantilla y la descripción de responsabilidades son obligatorios."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            habeas = request.data.get('habeasData') or {}
+            clausula_texto = str(
+                request.data.get('clausula_habeas_data')
+                or habeas.get('textoLegal')
+                or DEFAULT_HABEAS_DATA_LEY_1581
+            ).strip()
+            activa = request.data.get('activa', True) is not False
+
+            with transaction.atomic():
+                if activa:
+                    Plantilla.objects.filter(campana=campana).update(activa=False)
+                nueva = Plantilla.objects.create(
+                    campana=campana,
+                    nombre=nombre,
+                    responsabilidades=responsabilidades,
+                    campos=normalizar_campos_plantilla(request.data.get('campos') or CAMPOS_NATIVOS_BASE),
+                    habeas_data_titulo=str(
+                        request.data.get('habeas_data_titulo')
+                        or habeas.get('titulo')
+                        or "Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)"
+                    ).strip(),
+                    clausula_habeas_data=clausula_texto,
+                    habeas_data_obligatorio=True,
+                    activa=activa,
+                )
+
+            return Response({
+                "success": True,
+                "data": serialize_plantilla(nueva),
+                "results": [serialize_plantilla(p) for p in Plantilla.objects.filter(campana=campana)],
+            }, status=status.HTTP_201_CREATED)
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).error("Error al crear plantilla: %s", exc, exc_info=True)
+            return Response({"success": False, "error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def put(self, request, plantilla_id=None, *args, **kwargs):
+        try:
+            plantilla = self._resolve_plantilla(plantilla_id)
+            if not plantilla:
+                campana = self._resolve_campana(request)
+                if campana:
+                    plantilla = Plantilla.objects.filter(campana=campana, activa=True).first()
+            if not plantilla:
+                return Response({"success": False, "error": "Plantilla no encontrada."}, status=status.HTTP_404_NOT_FOUND)
+
+            with transaction.atomic():
+                if request.data.get('activa') is True:
+                    Plantilla.objects.filter(campana=plantilla.campana).exclude(id=plantilla.id).update(activa=False)
+                    plantilla.activa = True
+                if 'nombre' in request.data:
+                    plantilla.nombre = str(request.data['nombre']).strip()
+                if 'responsabilidades' in request.data:
+                    plantilla.responsabilidades = str(request.data['responsabilidades']).strip()
+                if 'campos' in request.data and isinstance(request.data['campos'], list):
+                    plantilla.campos = normalizar_campos_plantilla(request.data['campos'])
+                habeas = request.data.get('habeasData')
+                if 'clausula_habeas_data' in request.data:
+                    plantilla.clausula_habeas_data = str(request.data['clausula_habeas_data']).strip()
+                if isinstance(habeas, dict):
+                    if 'titulo' in habeas:
+                        plantilla.habeas_data_titulo = str(habeas['titulo']).strip()
+                    if 'textoLegal' in habeas:
+                        plantilla.clausula_habeas_data = str(habeas['textoLegal']).strip()
+                    plantilla.habeas_data_obligatorio = True
+                plantilla.save()
+
+            return Response({
+                "success": True,
+                "data": serialize_plantilla(plantilla),
+                "results": [serialize_plantilla(p) for p in Plantilla.objects.filter(campana=plantilla.campana)],
+            }, status=status.HTTP_200_OK)
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).error("Error al actualizar plantilla: %s", exc, exc_info=True)
+            return Response({"success": False, "error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def delete(self, request, plantilla_id=None, *args, **kwargs):
+        plantilla = self._resolve_plantilla(plantilla_id)
+        if not plantilla:
+            return Response({"success": False, "error": "Plantilla no encontrada."}, status=status.HTTP_404_NOT_FOUND)
+        campana = plantilla.campana
+        if Plantilla.objects.filter(campana=campana).count() <= 1:
+            return Response(
+                {"error": "Debe permanecer al menos una plantilla activa en la campaña."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        was_active = plantilla.activa
+        plantilla.delete()
+        if was_active:
+            siguiente = Plantilla.objects.filter(campana=campana).first()
+            if siguiente:
+                siguiente.activa = True
+                siguiente.save(update_fields=['activa'])
+        return Response({
+            "success": True,
+            "deletedId": str(plantilla_id),
+            "results": [serialize_plantilla(p) for p in Plantilla.objects.filter(campana=campana)],
+        }, status=status.HTTP_200_OK)
+
 
 
 

@@ -43,6 +43,9 @@ export const INITIAL_CENSUS_SECTORS: CensusSectorData[] = [
   },
 ];
 
+export const DEFAULT_HABEAS_DATA_TEXT =
+  'En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información.';
+
 export const INITIAL_FORM_FIELDS: FormField[] = [
   {
     id: 'nombre',
@@ -50,6 +53,15 @@ export const INITIAL_FORM_FIELDS: FormField[] = [
     type: 'text',
     required: true,
     isDefault: true,
+    censurar: false,
+  },
+  {
+    id: 'cedula',
+    label: 'Cédula de Ciudadanía',
+    type: 'text',
+    required: true,
+    isDefault: true,
+    censurar: true,
   },
   {
     id: 'direccion',
@@ -57,6 +69,7 @@ export const INITIAL_FORM_FIELDS: FormField[] = [
     type: 'text',
     required: true,
     isDefault: true,
+    censurar: false,
   },
 ];
 

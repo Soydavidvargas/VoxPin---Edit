@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Search,
   Eye,
+  EyeOff,
   MapPin,
   Calendar,
   User,
@@ -14,12 +15,22 @@ import {
   AlertTriangle,
   Check,
   RotateCcw,
+  ShieldCheck,
 } from 'lucide-react';
-import { SurveyRecord, FormField } from '../../types/votality';
+import { SurveyRecord, FormField, SurveyTemplate } from '../../types/votality';
+import { DynamicWatermark } from '../security/DynamicWatermark';
+import {
+  formatDisplayValue,
+  isFieldCensored,
+  maskSensitiveValue,
+  resolveRecordTemplateFields,
+} from '../../utils/sensitiveMask';
 
 interface VotalityRespondentsModalProps {
   records: SurveyRecord[];
   formFields?: FormField[];
+  templates?: SurveyTemplate[];
+  adminEmail?: string;
   onClose: () => void;
   onLocateOnMap?: (record: SurveyRecord) => void;
   onUpdateRecord?: (record: SurveyRecord) => void;
@@ -29,6 +40,8 @@ interface VotalityRespondentsModalProps {
 export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> = ({
   records,
   formFields = [],
+  templates = [],
+  adminEmail = 'admin@votality.com',
   onClose,
   onLocateOnMap,
   onUpdateRecord,
@@ -37,9 +50,20 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRecord, setSelectedRecord] = useState<SurveyRecord | null>(null);
 
+  // Columnas dinámicas personalizadas de la plantilla activa (excluyendo los 3 nativos)
+  const dynamicCustomColumns = formFields.filter(
+    (f) => !f.nativo && !f.isDefault && !['nombre', 'cedula', 'direccion'].includes(f.id)
+  );
+
+  const getFieldsForRecord = (rec?: SurveyRecord | null): FormField[] =>
+    resolveRecordTemplateFields(rec, templates, formFields);
+
   const getQuestionLabel = (key: string, rec?: SurveyRecord | null) => {
-    const f = formFields.find((field) => field.id === key);
+    const recFields = getFieldsForRecord(rec);
+    const f = recFields.find((field) => field.id === key);
     if (f?.label) return f.label;
+    const fallback = formFields.find((field) => field.id === key);
+    if (fallback?.label) return fallback.label;
     if (rec?.questionLabels?.[key]) return rec.questionLabels[key];
     if ((rec?.answers?.__question_labels as any)?.[key]) return (rec?.answers?.__question_labels as any)[key];
     if (key.startsWith('custom_')) return 'Pregunta Personalizada';
@@ -232,22 +256,38 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
         </div>
 
         {/* Table & Details Split Container */}
-        <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-          {/* Main Table View */}
-          <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
+          {/* Main Table View con Marca de Agua Dinámica */}
+          <div className="flex-1 overflow-y-auto relative">
+            <DynamicWatermark adminEmail={adminEmail} label="PADRÓN PROTEGIDO • VOTALITY" />
             {filteredRecords.length === 0 ? (
-              <div className="p-8 text-center text-[#666666] font-mono text-xs">
+              <div className="p-8 text-center text-[#666666] font-mono text-xs relative z-10">
                 {records.length === 0
-                  ? 'No hay encuestas registradas en el sistema. Los encuestadores las registrarán en terreno.'
+                  ? 'No hay encuestas registradas en la nube para esta campaña. Los encuestadores sincronizan desde la App Móvil Android.'
                   : 'No se encontraron registros que coincidan con la búsqueda.'}
               </div>
             ) : (
-              <table className="w-full text-left text-xs font-sans">
+              <table className="w-full text-left text-xs font-sans relative z-10">
                 <thead className="bg-[#111111] border-b border-[#262626] font-mono text-[10px] uppercase text-[#888888] sticky top-0 z-10">
                   <tr>
                     <th className="py-2.5 px-4">#</th>
                     <th className="py-2.5 px-4">Nombre (A-Z)</th>
+                    <th className="py-2.5 px-4">Cédula</th>
                     <th className="py-2.5 px-4">Dirección</th>
+                    {dynamicCustomColumns.map((col) => (
+                      <th
+                        key={col.id}
+                        className="py-2.5 px-4 hidden lg:table-cell whitespace-nowrap"
+                        title={col.label}
+                      >
+                        <span className="inline-flex items-center gap-1">
+                          {(col.censurado ?? col.censurar) && (
+                            <EyeOff className="w-3 h-3 text-amber-400" />
+                          )}
+                          <span>{col.label}</span>
+                        </span>
+                      </th>
+                    ))}
                     <th className="py-2.5 px-4 hidden sm:table-cell">Sector Censal</th>
                     <th className="py-2.5 px-4 hidden md:table-cell">Encuestador</th>
                     <th className="py-2.5 px-4 text-right">Acciones</th>
@@ -256,6 +296,18 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
                 <tbody className="divide-y divide-[#1a1a1a]">
                   {filteredRecords.map((item, idx) => {
                     const isSelected = selectedRecord?.id === item.id;
+                    const recFields = getFieldsForRecord(item);
+                    const displayName = isFieldCensored('nombre', recFields)
+                      ? maskSensitiveValue(item.name, 'nombre')
+                      : item.name;
+                    const rawCedula = item.cedula || (item.answers?.cedula as string) || '';
+                    const displayCedula = rawCedula
+                      ? formatDisplayValue(rawCedula, 'cedula', recFields)
+                      : '—';
+                    const displayAddress = isFieldCensored('direccion', recFields)
+                      ? maskSensitiveValue(item.address, 'direccion')
+                      : item.address;
+
                     return (
                       <tr
                         key={item.id}
@@ -271,9 +323,35 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
                       >
                         <td className="py-3 px-4 font-mono text-[10px] text-[#777777]">{idx + 1}</td>
                         <td className="py-3 px-4 font-bold text-[#FFFFFF]">
-                          <span>{item.name}</span>
+                          <span>{displayName}</span>
                         </td>
-                        <td className="py-3 px-4 font-mono text-[11px]">{item.address}</td>
+                        <td className="py-3 px-4 font-mono text-[11px] text-amber-200/90">
+                          <span className="inline-flex items-center gap-1">
+                            {isFieldCensored('cedula', recFields) && rawCedula && (
+                              <EyeOff className="w-3 h-3 text-amber-400 shrink-0" />
+                            )}
+                            <span>{displayCedula}</span>
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-[11px]">{displayAddress}</td>
+                        {dynamicCustomColumns.map((col) => {
+                          const rawAns = item.answers?.[col.id];
+                          const censored = isFieldCensored(col.id, recFields);
+                          const rendered =
+                            rawAns !== undefined && rawAns !== null && rawAns !== ''
+                              ? formatDisplayValue(rawAns, col.id, recFields)
+                              : '—';
+                          return (
+                            <td
+                              key={col.id}
+                              className={`py-3 px-4 hidden lg:table-cell font-mono text-[11px] ${
+                                censored ? 'text-amber-200/90' : 'text-[#cccccc]'
+                              }`}
+                            >
+                              {rendered}
+                            </td>
+                          );
+                        })}
                         <td className="py-3 px-4 hidden sm:table-cell font-mono text-[11px] opacity-80">
                           {item.censusSector}
                         </td>
@@ -470,13 +548,15 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
                               ) : (
                                 <input
                                   type="text"
-                                  value={String(val ?? '')}
+                                  value={Array.isArray(val) ? val.join(', ') : String(val ?? '')}
                                   onChange={(e) =>
                                     setEditForm((prev) => ({
                                       ...prev,
                                       answers: {
                                         ...prev.answers,
-                                        [key]: e.target.value,
+                                        [key]: Array.isArray(val)
+                                          ? e.target.value.split(',').map((s) => s.trim()).filter(Boolean)
+                                          : e.target.value,
                                       },
                                     }))
                                   }
@@ -506,74 +586,124 @@ export const VotalityRespondentsModal: React.FC<VotalityRespondentsModalProps> =
                     </div>
                   </form>
                 ) : (
-                  /* Modo Vista de Detalle Normal */
-                  <>
-                    {/* Spatial Info */}
-                    <div className="p-3 bg-[#111111] border border-[#222222] rounded-sm space-y-2">
-                      <div className="flex items-center gap-2 text-[#cccccc] font-mono text-[11px]">
-                        <MapPin className="w-3.5 h-3.5 text-[#FFFFFF] shrink-0" />
-                        <span>{selectedRecord.address}</span>
-                      </div>
-                      <div className="font-mono text-[10px] text-[#777777]">
-                        Sector: <span className="text-[#cccccc]">{selectedRecord.censusSector}</span>
-                      </div>
-                    </div>
+                  /* Modo Vista de Detalle Normal (usando la plantilla con la que fue capturado el registro) */
+                  (() => {
+                    const selectedFields = getFieldsForRecord(selectedRecord);
+                    const capturedTpl = selectedRecord.plantillaId
+                      ? templates.find((t) => t.id === selectedRecord.plantillaId)
+                      : null;
 
-                    {/* Captured Answers */}
-                    <div className="space-y-2">
-                      <div className="font-mono text-[10px] uppercase text-[#888888]">
-                        Preguntas y Respuestas Registradas
-                      </div>
-                      <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                        {Object.entries(selectedRecord.answers)
-                          .filter(([key]) => !isInternalKey(key))
-                          .map(([key, val]) => (
-                            <div
-                              key={key}
-                              className="p-2.5 bg-[#141414] border border-[#262626] rounded-sm space-y-1"
-                            >
-                              <div className="text-[10px] font-mono text-[#00FF85] font-bold uppercase">
-                                {getQuestionLabel(key, selectedRecord)}
-                              </div>
-                              <div className="text-xs font-semibold text-[#FFFFFF] mt-0.5">
-                                {typeof val === 'boolean' ? (val ? 'Sí / Afirmativo' : 'No / Negativo') : String(val)}
-                              </div>
+                    return (
+                      <>
+                        {/* Spatial & Identity Info (respetando censura de datos sensibles) */}
+                        <div className="p-3 bg-[#111111] border border-[#222222] rounded-sm space-y-2">
+                          {capturedTpl && (
+                            <div className="text-[10px] font-mono text-[#00FF85] pb-1.5 border-b border-[#222222] flex items-center justify-between">
+                              <span className="uppercase text-[#888888]">Plantilla:</span>
+                              <span className="font-bold truncate max-w-[200px]">{capturedTpl.nombre}</span>
                             </div>
-                          ))}
-                      </div>
-                    </div>
+                          )}
+                          {(selectedRecord.cedula || selectedRecord.answers?.cedula) && (
+                            <div className="flex items-center justify-between font-mono text-[11px] pb-1.5 border-b border-[#222222]">
+                              <span className="text-[#888888] flex items-center gap-1">
+                                {isFieldCensored('cedula', selectedFields) && (
+                                  <EyeOff className="w-3 h-3 text-amber-400" />
+                                )}
+                                Cédula:
+                              </span>
+                              <span className="text-amber-200 font-bold">
+                                {formatDisplayValue(
+                                  selectedRecord.cedula || selectedRecord.answers?.cedula,
+                                  'cedula',
+                                  selectedFields
+                                )}
+                              </span>
+                            </div>
+                          )}
+                          <div className="flex items-center gap-2 text-[#cccccc] font-mono text-[11px]">
+                            <MapPin className="w-3.5 h-3.5 text-[#FFFFFF] shrink-0" />
+                            <span>
+                              {isFieldCensored('direccion', selectedFields)
+                                ? maskSensitiveValue(selectedRecord.address, 'direccion')
+                                : selectedRecord.address}
+                            </span>
+                          </div>
+                          <div className="font-mono text-[10px] text-[#777777] flex items-center justify-between">
+                            <span>
+                              Sector: <span className="text-[#cccccc]">{selectedRecord.censusSector}</span>
+                            </span>
+                            {selectedRecord.habeasDataAceptado !== false && (
+                              <span className="inline-flex items-center gap-1 text-[#00FF85] text-[9px] uppercase">
+                                <ShieldCheck className="w-3 h-3" />
+                                Ley 1581 OK
+                              </span>
+                            )}
+                          </div>
+                        </div>
 
-                    {/* Surveyor & Metadata */}
-                    <div className="pt-3 border-t border-[#222222] text-[10px] font-mono text-[#666666] space-y-1">
-                      <div>Registrado por: {selectedRecord.surveyorName}</div>
-                      <div>Fecha y hora: {new Date(selectedRecord.createdAt).toLocaleString()}</div>
-                      <div>ID de Encuesta: {selectedRecord.id}</div>
-                    </div>
+                        {/* Captured Answers */}
+                        <div className="space-y-2">
+                          <div className="font-mono text-[10px] uppercase text-[#888888]">
+                            Preguntas y Respuestas Registradas
+                          </div>
+                          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                            {Object.entries(selectedRecord.answers)
+                              .filter(([key]) => !isInternalKey(key) && key.toLowerCase() !== 'cedula')
+                              .map(([key, val]) => (
+                                <div
+                                  key={key}
+                                  className="p-2.5 bg-[#141414] border border-[#262626] rounded-sm space-y-1"
+                                >
+                                  <div className="text-[10px] font-mono text-[#00FF85] font-bold uppercase flex items-center justify-between gap-2">
+                                    <span>{getQuestionLabel(key, selectedRecord)}</span>
+                                    {isFieldCensored(key, selectedFields) && (
+                                      <span className="text-[9px] text-amber-300 flex items-center gap-1">
+                                        <EyeOff className="w-2.5 h-2.5" />
+                                        Censurado
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-xs font-semibold text-[#FFFFFF] mt-0.5">
+                                    {formatDisplayValue(val, key, selectedFields)}
+                                  </div>
+                                </div>
+                              ))}
+                          </div>
+                        </div>
 
-                    {/* Acciones Rápidas en Footer de Drawer */}
-                    <div className="pt-2 flex flex-col gap-2">
-                      <button
-                        onClick={() => setIsEditing(true)}
-                        className="w-full py-2 px-3 bg-[#111111] hover:bg-[#222222] text-[#FFFFFF] border border-[#333333] hover:border-[#666666] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                        <span>Editar Información</span>
-                      </button>
+                        {/* Surveyor & Metadata */}
+                        <div className="pt-3 border-t border-[#222222] text-[10px] font-mono text-[#666666] space-y-1">
+                          <div>Registrado por: {selectedRecord.surveyorName}</div>
+                          <div>Fecha y hora: {new Date(selectedRecord.createdAt).toLocaleString()}</div>
+                          <div>ID de Encuesta: {selectedRecord.id}</div>
+                        </div>
 
-                      {onLocateOnMap && (
-                        <button
-                          onClick={() => {
-                            onLocateOnMap(selectedRecord);
-                            onClose();
-                          }}
-                          className="w-full py-2.5 px-3 bg-[#FFFFFF] hover:bg-[#e5e5e5] text-[#000000] font-mono text-xs uppercase tracking-wider font-bold rounded-sm flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md"
-                        >
-                          <MapPin className="w-3.5 h-3.5" />
-                          <span>Centrar en Mapa</span>
-                        </button>
-                      )}
-                    </div>
-                  </>
+                        {/* Acciones Rápidas en Footer de Drawer */}
+                        <div className="pt-2 flex flex-col gap-2">
+                          <button
+                            onClick={() => setIsEditing(true)}
+                            className="w-full py-2 px-3 bg-[#111111] hover:bg-[#222222] text-[#FFFFFF] border border-[#333333] hover:border-[#666666] font-mono text-xs uppercase tracking-wider rounded-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                            <span>Editar Información</span>
+                          </button>
+
+                          {onLocateOnMap && (
+                            <button
+                              onClick={() => {
+                                onLocateOnMap(selectedRecord);
+                                onClose();
+                              }}
+                              className="w-full py-2.5 px-3 bg-[#FFFFFF] hover:bg-[#e5e5e5] text-[#000000] font-mono text-xs uppercase tracking-wider font-bold rounded-sm flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md"
+                            >
+                              <MapPin className="w-3.5 h-3.5" />
+                              <span>Centrar en Mapa</span>
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()
                 )}
               </div>
             </div>

@@ -12,7 +12,7 @@ Arquitectura de Base de Datos Multi-Tenant por Alcance Territorial:
 import uuid
 import secrets
 from datetime import timedelta
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from django.contrib.auth.models import AbstractUser
 from django.contrib.gis.db import models as gis_models
@@ -328,7 +328,6 @@ class CodigoSMS(models.Model):
     MOTIVOS = (
         ('REGISTRO', 'Registro de Cuenta'),
         ('LOGIN', 'Inicio de Sesión'),
-        ('RECUPERACION', 'Recuperación de Contraseña'),
     )
     telefono = models.CharField(max_length=20, db_index=True)
     codigo = models.CharField(max_length=6)
@@ -368,7 +367,7 @@ class CodigoSMS(models.Model):
 
 class CodigoEmail(models.Model):
     """
-    Gestiona códigos OTP temporales de 6 dígitos enviados por correo electrónico (SMTP).
+    Gestiona códigos OTP temporales de 6 dígitos enviados por correo electrónico (Gmail SMTP).
     Utilizado principalmente para la recuperación de contraseñas.
     """
     MOTIVOS = (
@@ -415,7 +414,7 @@ class TokenRecuperacionEmail(models.Model):
     """
     Modelo de token de recuperación de contraseña asociado directamente al usuario.
     """
-    usuario = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='token_recuperacion')
+    usuario = models.OneToOneField(settings.AUTH_USER_MODEL if hasattr(settings, 'AUTH_USER_MODEL') else 'Usuario', on_delete=models.CASCADE, related_name='token_recuperacion')
     codigo = models.CharField(max_length=6)
     usado = models.BooleanField(default=False)
     actualizado_el = models.DateTimeField(auto_now=True)
@@ -424,6 +423,224 @@ class TokenRecuperacionEmail(models.Model):
         db_table = 'votality_tokens_recuperacion_email'
         verbose_name = _('Token Recuperación Email')
         verbose_name_plural = _('Tokens Recuperación Email')
+
+
+# ==============================================================================
+# 4.3. GESTOR DE PLANTILLAS (RESPONSABILIDADES, CENSURA DE CÉDULA Y HABEAS DATA)
+# ==============================================================================
+
+DEFAULT_HABEAS_DATA_LEY_1581 = (
+    "En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto 1377 de 2013 de Protección "
+    "de Datos Personales de Colombia, autorizo de manera previa, expresa e informada el tratamiento, "
+    "almacenamiento y análisis estadístico de los datos personales suministrados en esta encuesta "
+    "exclusivamente para las finalidades de gestión territorial y estudio de opinión de la campaña, "
+    "reservándome los derechos de conocer, actualizar, rectificar y suprimir mi información."
+)
+
+
+def enmascarar_dato_sensible(valor, campo_id: str = "") -> str:
+    """
+    Enmascara valores de campos marcados con `censurar: True`.
+    Para Cédula de Ciudadanía (ej: '1075234567' -> '1.075.***.***').
+    Para otros datos sensibles conserva los primeros caracteres y oculta el resto.
+    """
+    if valor is None:
+        return ""
+    texto = str(valor).strip()
+    if not texto:
+        return ""
+
+    campo_norm = (campo_id or "").lower()
+    solo_digitos = "".join(ch for ch in texto if ch.isdigit())
+
+    if "cedula" in campo_norm or "documento" in campo_norm or (solo_digitos and len(solo_digitos) >= 6 and len(solo_digitos) == len(texto.replace(".", "").replace("-", "").replace(" ", ""))):
+        if len(solo_digitos) <= 4:
+            return "*" * len(solo_digitos)
+        # Formato colombiano: ej. 1075234567 -> 1.075.***.***
+        prefijo = solo_digitos[:4]
+        if len(solo_digitos) >= 10:
+            return f"{prefijo[0]}.{prefijo[1:4]}.***.***"
+        if len(solo_digitos) >= 7:
+            return f"{prefijo[:-3]}.{prefijo[-3:]}.***" if len(prefijo) > 3 else f"{prefijo}.***"
+        return f"{prefijo[:2]}.***"
+
+    if len(texto) <= 3:
+        return "*" * len(texto)
+    return f"{texto[:3]}***"
+
+
+CAMPOS_NATIVOS_BASE = [
+    {
+        "id": "nombre",
+        "label": "Nombres y Apellidos",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": True,
+        "required": True,
+        "censurado": False,
+        "censurar": False,
+        "nativo": True,
+        "isDefault": True,
+    },
+    {
+        "id": "cedula",
+        "label": "Cédula de Ciudadanía",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": True,
+        "required": True,
+        "censurado": True,
+        "censurar": True,
+        "nativo": True,
+        "isDefault": True,
+    },
+    {
+        "id": "direccion",
+        "label": "Dirección",
+        "tipo": "text",
+        "type": "text",
+        "obligatorio": True,
+        "required": True,
+        "censurado": False,
+        "censurar": False,
+        "nativo": True,
+        "isDefault": True,
+    },
+]
+
+
+def normalizar_campos_plantilla(campos_raw) -> list:
+    """
+    Garantiza que la lista ordenada de campos contenga los 3 campos nativos base
+    (nombre, cedula, direccion) más todos los apartados personalizados creados por el admin,
+    con estructura estandarizada { id, label, tipo, obligatorio, censurado, nativo, opciones }.
+    """
+    entrada = campos_raw if isinstance(campos_raw, list) else []
+    por_id = {}
+    orden_custom = []
+
+    for idx, item in enumerate(entrada):
+        if not isinstance(item, dict):
+            continue
+        cid = str(item.get("id") or f"custom_{idx}").strip()
+        if not cid:
+            continue
+        tipo = str(item.get("tipo") or item.get("type") or "text").strip()
+        obligatorio = bool(
+            item.get("obligatorio") if "obligatorio" in item else item.get("required", False)
+        )
+        censurado = bool(
+            item.get("censurado") if "censurado" in item else item.get("censurar", cid == "cedula")
+        )
+        nativo = cid in ("nombre", "cedula", "direccion") or bool(
+            item.get("nativo") if "nativo" in item else item.get("isDefault", False)
+        )
+        opciones = item.get("opciones") if "opciones" in item else item.get("options")
+        if isinstance(opciones, str):
+            opciones = [o.strip() for o in opciones.split(',') if o.strip()]
+        normalizado = {
+            "id": cid,
+            "label": str(item.get("label") or cid).strip(),
+            "tipo": tipo,
+            "type": tipo,
+            "obligatorio": obligatorio,
+            "required": obligatorio,
+            "censurado": censurado,
+            "censurar": censurado,
+            "nativo": nativo,
+            "isDefault": nativo,
+        }
+        if isinstance(opciones, list) and len(opciones) > 0:
+            clean_opts = [str(o).strip() for o in opciones if str(o).strip()]
+            normalizado["opciones"] = clean_opts
+            normalizado["options"] = clean_opts
+        por_id[cid] = normalizado
+        if cid not in ("nombre", "cedula", "direccion"):
+            orden_custom.append(cid)
+
+    resultado = []
+    for base in CAMPOS_NATIVOS_BASE:
+        cid = base["id"]
+        if cid in por_id:
+            campo = dict(base)
+            campo.update(por_id[cid])
+            campo["nativo"] = True
+            campo["isDefault"] = True
+            resultado.append(campo)
+        else:
+            resultado.append(dict(base))
+
+    vistos = {"nombre", "cedula", "direccion"}
+    for cid in orden_custom:
+        if cid not in vistos and cid in por_id:
+            vistos.add(cid)
+            resultado.append(por_id[cid])
+
+    return resultado
+
+
+class Plantilla(models.Model):
+    """
+    Plantilla dinámica configurable por el Administrador en la Web y consumida por la App Android.
+    Persiste nombre, responsabilidades, lista ordenada de campos (3 nativos + personalizados con
+    {id, label, tipo, obligatorio, censurado, nativo}), cláusula Habeas Data (Ley 1581 de 2012)
+    y garantiza activación única por campaña.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    campana = models.ForeignKey(Campana, on_delete=models.CASCADE, related_name='plantillas')
+    nombre = models.CharField(max_length=180)
+    responsabilidades = models.TextField(
+        help_text=_("Descripción explícita de responsabilidades, alcance, quién recolecta, finalidad del dato y nivel de acceso.")
+    )
+    campos = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_("Lista ordenada de campos: 3 nativos (nombre, cedula, direccion) + personalizados con {id, label, tipo, obligatorio, censurado, nativo}.")
+    )
+    habeas_data_titulo = models.CharField(
+        max_length=255,
+        default="Autorización de Tratamiento de Datos Personales (Ley 1581 de 2012)"
+    )
+    clausula_habeas_data = models.TextField(default=DEFAULT_HABEAS_DATA_LEY_1581)
+    habeas_data_obligatorio = models.BooleanField(default=True)
+    activa = models.BooleanField(default=True, db_index=True)
+    creada_el = models.DateTimeField(auto_now_add=True)
+    actualizada_el = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'votality_plantillas_encuesta'
+        verbose_name = _('Plantilla de Encuesta')
+        verbose_name_plural = _('Plantillas de Encuesta')
+        ordering = ['-actualizada_el']
+
+    def __str__(self):
+        return f"{self.nombre} ({self.campana.nombre})"
+
+    @property
+    def habeas_data_texto(self) -> str:
+        return self.clausula_habeas_data
+
+    @habeas_data_texto.setter
+    def habeas_data_texto(self, value: str):
+        self.clausula_habeas_data = value
+
+    def save(self, *args, **kwargs):
+        self.campos = normalizar_campos_plantilla(self.campos)
+        with transaction.atomic():
+            if self.activa and self.campana_id:
+                Plantilla.objects.filter(campana_id=self.campana_id).exclude(pk=self.pk).update(activa=False)
+            super().save(*args, **kwargs)
+
+    def campos_censurados(self) -> set:
+        return {
+            str(c.get('id', '')).lower()
+            for c in (self.campos or [])
+            if isinstance(c, dict) and (c.get('censurado') is True or c.get('censurar') is True)
+        }
+
+
+# Alias de compatibilidad semántica
+PlantillaEncuesta = Plantilla
 
 
 # ==============================================================================
@@ -473,7 +690,19 @@ class Encuesta(models.Model):
 
     # Datos Base
     nombre_completo = models.CharField(max_length=200, db_index=True)
+    cedula = models.CharField(max_length=32, blank=True, default='', db_index=True)
     direccion = models.CharField(max_length=250)
+    plantilla = models.ForeignKey(
+        PlantillaEncuesta,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='encuestas'
+    )
+    habeas_data_aceptado = models.BooleanField(
+        default=False,
+        help_text=_("Confirmación obligatoria de autorización Habeas Data (Ley 1581 de 2012) marcada en campo.")
+    )
 
     # Coordenadas inmutables leídas por GPS nativo
     coordenadas = gis_models.PointField(srid=4326, geography=True, db_index=True)  # SRID 4326 (WGS84 Lon/Lat)

@@ -1,5 +1,17 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Plus, Users, BarChart2, Radio, CheckCircle2, ShieldAlert, Sparkles, KeyRound, MapPin, X } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  Users,
+  BarChart2,
+  Radio,
+  CheckCircle2,
+  ShieldAlert,
+  Sparkles,
+  KeyRound,
+  X,
+  RefreshCw,
+  Smartphone,
+  Plus,
+} from 'lucide-react';
 import {
   AdminPlanTier,
   CensusSectorData,
@@ -8,30 +20,29 @@ import {
   PLAN_CONFIGS,
   SearchLocationTarget,
   SurveyRecord,
-  RespondentRecord,
+  SurveyTemplate,
   UserRole,
 } from '../../types/votality';
 import {
   INITIAL_CENSUS_SECTORS,
   INITIAL_FORM_FIELDS,
   INITIAL_INTERVIEWERS,
-  INITIAL_SURVEY_PINS,
 } from '../../data/votalityMock';
 import { VotalityNavbar, VotalityFilterSelection } from './VotalityNavbar';
 import { VotalityMap } from './VotalityMap';
+import { VotalityCaptureModal } from './VotalityCaptureModal';
 import { VotalityFormEditorModal } from './VotalityFormEditorModal';
 import { VotalityRespondentsModal } from './VotalityRespondentsModal';
 import { VotalityStatisticsModal } from './VotalityStatisticsModal';
-import { VotalityCaptureModal } from './VotalityCaptureModal';
 import { VotalityUpgradeModal } from './VotalityUpgradeModal';
 import { VotalityProjectSetupModal } from './VotalityProjectSetupModal';
 import { VotalityInvitationsModal } from './VotalityInvitationsModal';
 import { VotalityTutorialModal } from './VotalityTutorialModal';
-import { VotalityAdBanner } from './VotalityAdBanner';
 import { VotalityPinDetailDrawer } from './VotalityPinDetailDrawer';
 import { VotalityRelocateModal } from './VotalityRelocateModal';
 import { VotalityAddonPaymentModal } from './VotalityAddonPaymentModal';
 import { VotalityPremiumPaymentModal } from './VotalityPremiumPaymentModal';
+import { ScreenProtectionGuard } from '../security/ScreenProtectionGuard';
 import {
   searchTerritorialLocal,
   fetchReverseGeocode,
@@ -41,7 +52,6 @@ import {
 } from '../../data/colombiaTerritoryData';
 
 import { UserSession } from '../auth/AuthPage';
-import { solicitarUbicacionGPS } from '../../utils/geolocation';
 import { updateUserPlanInStore } from '../../utils/userStore';
 
 interface VotalityDashboardProps {
@@ -194,152 +204,43 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
   const [selectedSector, setSelectedSector] = useState<CensusSectorData>(INITIAL_CENSUS_SECTORS[0]);
   const [mapCenter, setMapCenter] = useState<[number, number]>(INITIAL_CENSUS_SECTORS[0].center);
 
-  // Form Fields Schema con persistencia y sincronización en tiempo real
-  const [formFields, setFormFields] = useState<FormField[]>(() => {
-    try {
-      const saved = localStorage.getItem('votality_active_form_fields');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {
-      console.error('Error al cargar preguntas de formulario:', e);
-    }
-    return INITIAL_FORM_FIELDS;
-  });
-
-  // Sincronización en tiempo real del esquema de preguntas para Administradores y Encuestadores
-  useEffect(() => {
-    let broadcast: BroadcastChannel | null = null;
-    try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        broadcast = new BroadcastChannel('votality_form_schema_channel');
-        broadcast.onmessage = (event) => {
-          if (event.data?.type === 'SCHEMA_UPDATED' && Array.isArray(event.data.fields)) {
-            setFormFields(event.data.fields);
-            showToast('El formulario fue actualizado con nuevas preguntas por el Administrador.', 'info');
-          }
-        };
-      }
-    } catch (e) {
-      console.warn('BroadcastChannel no soportado:', e);
-    }
-
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'votality_active_form_fields' && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          if (Array.isArray(parsed)) {
-            setFormFields(parsed);
-            showToast('Preguntas del formulario sincronizadas en tiempo real.', 'info');
-          }
-        } catch (err) {
-          console.error(err);
-        }
-      }
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-
-    return () => {
-      if (broadcast) broadcast.close();
-      window.removeEventListener('storage', handleStorageChange);
-    };
-  }, []);
-
   // Interviewers Data (Quotas)
   const [interviewers, setInterviewers] = useState<Interviewer[]>(INITIAL_INTERVIEWERS);
 
-  // Aislamiento Hermético de PINES por Cuenta / Campaña:
-  // Regla estricta: Los pines son privados para cada cuenta registrada en la plataforma.
-  // Nadie puede ver los pines ajenos. Solo puede ver los pines de esa cuenta administrador
-  // si recibió un token o link oficial que le permite ser encuestador de ese administrador.
+  // Identificador único de campaña (campana_id) para el Mapa Único Maestro por API
   const tenantId = useMemo(() => {
-    if (currentRole === 'encuestador') {
-      const fromStorage =
-        localStorage.getItem('votality_encuestador_campana_id') ||
-        localStorage.getItem('votality_current_campaign_id');
-      return (
-        currentUser?.campana_id ||
-        (currentUser as any)?.campaignId ||
-        fromStorage ||
-        (projectName ? `camp_${projectName.toLowerCase().replace(/[^a-z0-9]/g, '_')}` : 'camp-votality-default')
-      );
-    }
     return (
       currentUser?.campana_id ||
       (currentUser as any)?.campaignId ||
-      currentUser?.id ||
-      currentUser?.email ||
-      'admin_camp_default'
+      (currentUser?.id ? `camp_${currentUser.id}` : 'camp_master_departamental')
     );
-  }, [currentUser, currentRole, projectName]);
+  }, [currentUser]);
 
-  const tenantPinsStorageKey = useMemo(() => {
-    return `votality_surveys_${tenantId}`;
-  }, [tenantId]);
+  // Plantillas de Encuesta gestionadas directamente contra la API en la nube (cero almacenamiento offline)
+  const [templates, setTemplates] = useState<SurveyTemplate[]>([]);
+  const activeTemplate = useMemo(
+    () => templates.find((t) => t.activa) || templates[0] || null,
+    [templates]
+  );
+  const formFields: FormField[] = useMemo(
+    () => (activeTemplate?.campos && activeTemplate.campos.length > 0 ? activeTemplate.campos : INITIAL_FORM_FIELDS),
+    [activeTemplate]
+  );
 
-  // Survey Records (Pins) privados cargados y sincronizados con la Base de Datos y localStorage
-  const [pins, setPins] = useState<SurveyRecord[]>(() => {
-    try {
-      const local = localStorage.getItem(tenantPinsStorageKey);
-      if (local) {
-        const parsed = JSON.parse(local);
-        if (Array.isArray(parsed)) return parsed;
-      }
-      // Si es la cuenta principal inicial por defecto (admin_camp_default o admin-001) cargar los pines iniciales
-      if (tenantId === 'admin_camp_default' || tenantId === 'admin-001') {
-        const legacy = localStorage.getItem('votality_survey_records_v1');
-        if (legacy) {
-          try {
-            const parsed = JSON.parse(legacy);
-            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-          } catch {}
-        }
-        return INITIAL_SURVEY_PINS;
-      }
-      // Cualquier otra cuenta nueva inicia con su padrón privado limpio (0 pines de terceros)
-      return [];
-    } catch (e) {
-      console.error('Error al leer encuestas guardadas localmente:', e);
-      return [];
-    }
-  });
-
-  // Efecto para sincronizar el padrón de pines cuando cambie el usuario o la campaña
-  useEffect(() => {
-    try {
-      const local = localStorage.getItem(tenantPinsStorageKey);
-      if (local) {
-        const parsed = JSON.parse(local);
-        if (Array.isArray(parsed)) {
-          setPins(parsed);
-          return;
-        }
-      }
-      if (tenantId === 'admin_camp_default' || tenantId === 'admin-001') {
-        setPins(INITIAL_SURVEY_PINS);
-      } else {
-        setPins([]);
-      }
-    } catch (err) {
-      console.error('Error sincronizando pines privados de la cuenta:', err);
-    }
-  }, [tenantPinsStorageKey, tenantId]);
+  // Pines georreferenciados cargados EXCLUSIVAMENTE desde la API en la nube (cero localStorage / offline en Web)
+  const [pins, setPins] = useState<SurveyRecord[]>([]);
+  const [isSyncingApi, setIsSyncingApi] = useState<boolean>(false);
 
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
-  const [lastSurveyedPin, setLastSurveyedPin] = useState<SurveyRecord | null>(null);
   const [inspectedPin, setInspectedPin] = useState<SurveyRecord | null>(null);
-  const [lastGpsPosition, setLastGpsPosition] = useState<{ lat: number; lng: number } | null>(null);
 
-  // Autodetección automática de la ubicación real del usuario en Colombia al cargar el Dashboard
+  // Autodetección de ubicación inicial del Administrador en Colombia
   useEffect(() => {
     if (typeof window !== 'undefined' && 'geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           const lat = Number(pos.coords.latitude.toFixed(6));
           const lng = Number(pos.coords.longitude.toFixed(6));
-          setLastGpsPosition({ lat, lng });
           setMapCenter([lat, lng]);
 
           const localRev = reverseGeocodeLocal(lat, lng);
@@ -353,53 +254,151 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
             }));
           }
         },
-        (err) => {
-          console.log('Geolocalización inicial de Dashboard no disponible o denegada:', err.message);
+        () => {
+          // Mantener vista inicial de Colombia si el GPS no está disponible
         },
         { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
       );
     }
   }, []);
 
-  // Sincronizar encuestas privadas desde el backend al cargar el componente
-  useEffect(() => {
-    const fetchSurveys = async () => {
-      try {
-        const res = await fetch(`/api/v1/surveys/?campaignId=${encodeURIComponent(tenantId)}`, {
-          headers: {
-            'x-campaign-id': tenantId,
-          },
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data && Array.isArray(data.results)) {
-            const isolatedSurveys = data.results.filter(
-              (s: SurveyRecord) => !s.campaignId || s.campaignId === tenantId
-            );
-            if (isolatedSurveys.length > 0) {
-              setPins(isolatedSurveys);
-              localStorage.setItem(tenantPinsStorageKey, JSON.stringify(isolatedSurveys));
-            }
-          }
-        }
-      } catch (err) {
-        // Modo offline / fallback
+  // Carga directa desde la API en la nube: Pines vinculados únicamente al campana_id del Administrador
+  const fetchCloudSurveys = useCallback(async (showFeedback = false) => {
+    setIsSyncingApi(true);
+    try {
+      const res = await fetch(`/api/v1/surveys/?campana_id=${encodeURIComponent(tenantId)}`, {
+        cache: 'no-store',
+        headers: {
+          'X-Campaign-Id': tenantId,
+          ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`Error API (${res.status})`);
       }
-    };
-    fetchSurveys();
-  }, [tenantId, tenantPinsStorageKey]);
+      const data = await res.json();
+      const cloudSurveys: SurveyRecord[] = Array.isArray(data?.results)
+        ? data.results.filter((s: SurveyRecord) => !s.campaignId || s.campaignId === tenantId)
+        : [];
+      setPins(cloudSurveys);
+      if (showFeedback) {
+        showToast(`Mapa sincronizado con la nube (${cloudSurveys.length} pines en campaña).`, 'info');
+      }
+    } catch (err) {
+      console.error('Error cargando encuestas desde la API en la nube:', err);
+      if (showFeedback) {
+        showToast('No se pudo conectar con la API en la nube. Verifica tu conexión.', 'alert');
+      }
+    } finally {
+      setIsSyncingApi(false);
+    }
+  }, [tenantId, currentUser?.token]);
 
-  // Persistir en localStorage ante cualquier cambio (en el almacén privado de la cuenta)
-  const updatePinsAndPersist = (newPins: SurveyRecord[] | ((prev: SurveyRecord[]) => SurveyRecord[])) => {
-    setPins((current) => {
-      const updated = typeof newPins === 'function' ? newPins(current) : newPins;
-      try {
-        localStorage.setItem(tenantPinsStorageKey, JSON.stringify(updated));
-      } catch (err) {
-        console.error('Error persistiendo encuestas privadas:', err);
+  // Carga directa desde la API en la nube: Plantillas de la campaña
+  const fetchCloudTemplates = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/v1/plantillas/?campana_id=${encodeURIComponent(tenantId)}`, {
+        cache: 'no-store',
+        headers: {
+          'X-Campaign-Id': tenantId,
+          ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.results)) {
+          setTemplates(data.results);
+        }
       }
-      return updated;
+    } catch (err) {
+      console.error('Error cargando plantillas desde la API:', err);
+    }
+  }, [tenantId, currentUser?.token]);
+
+  useEffect(() => {
+    fetchCloudSurveys(false);
+    fetchCloudTemplates();
+  }, [fetchCloudSurveys, fetchCloudTemplates]);
+
+  // Guardar o crear plantilla directamente en la nube
+  const handleSaveTemplateToCloud = async (
+    template: SurveyTemplate,
+    isNew: boolean
+  ): Promise<SurveyTemplate> => {
+    const actuallyNew = isNew || !template.id;
+    const endpoint = actuallyNew
+      ? '/api/v1/plantillas/'
+      : `/api/v1/plantillas/${encodeURIComponent(template.id)}/`;
+    const method = actuallyNew ? 'POST' : 'PUT';
+
+    const res = await fetch(endpoint, {
+      method,
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Campaign-Id': tenantId,
+        ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
+      },
+      body: JSON.stringify({
+        ...template,
+        campanaId: tenantId,
+        campana_id: tenantId,
+        clausula_habeas_data: template.clausula_habeas_data || template.habeasData?.textoLegal,
+      }),
     });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data?.error || data?.detail || 'No se pudo guardar la plantilla en la base de datos en la nube.');
+    }
+
+    const savedTemplate: SurveyTemplate = (data?.data as SurveyTemplate) || template;
+
+    if (Array.isArray(data?.results) && data.results.length > 0) {
+      setTemplates(data.results);
+    } else {
+      setTemplates((prev) => {
+        const withoutOld = prev.filter((t) => t.id !== savedTemplate.id);
+        if (savedTemplate.activa) {
+          return [savedTemplate, ...withoutOld.map((t) => ({ ...t, activa: false }))];
+        }
+        return [savedTemplate, ...withoutOld];
+      });
+      await fetchCloudTemplates();
+    }
+    showToast(
+      `Plantilla "${savedTemplate.nombre}" guardada en la nube con censura y cláusula Habeas Data Ley 1581.`,
+      'info'
+    );
+    return savedTemplate;
+  };
+
+  const handleDeleteTemplateFromCloud = async (templateId: string) => {
+    try {
+      const res = await fetch(`/api/v1/plantillas/${encodeURIComponent(templateId)}/`, {
+        method: 'DELETE',
+        cache: 'no-store',
+        headers: {
+          'X-Campaign-Id': tenantId,
+          ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
+        },
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(data?.error || 'No se pudo eliminar la plantilla.', 'alert');
+        return;
+      }
+      if (Array.isArray(data?.results)) {
+        setTemplates(data.results);
+      }
+      showToast('Plantilla eliminada de la base de datos en la nube.', 'info');
+    } catch {
+      showToast('Error de red al eliminar la plantilla en la nube.', 'alert');
+    }
+  };
+
+  const handleSelectActiveTemplateInCloud = async (template: SurveyTemplate) => {
+    await handleSaveTemplateToCloud({ ...template, activa: true }, false);
   };
 
   // Geocoding and Search Target State
@@ -474,10 +473,10 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
   };
 
   // Modals Visibility
+  const [isCaptureOpen, setIsCaptureOpen] = useState(false);
   const [isFormEditorOpen, setIsFormEditorOpen] = useState(false);
   const [isRespondentsOpen, setIsRespondentsOpen] = useState(false);
   const [isStatisticsOpen, setIsStatisticsOpen] = useState(false);
-  const [isCaptureOpen, setIsCaptureOpen] = useState(false);
   const [isUpgradeOpen, setIsUpgradeOpen] = useState(false);
   const [isPremiumPaymentOpen, setIsPremiumPaymentOpen] = useState(false);
   const [isInvitationsOpen, setIsInvitationsOpen] = useState(false);
@@ -805,190 +804,92 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
     );
   };
 
-  // Handle Save New Survey (Kafka Producer -> WebSocket Stream -> Leaflet Pin)
-  // Regla: Si alguien tiene la misma ubicación de ese PIN se acumula y no se contará otro pin en el mapa
-  const handleSaveSurvey = (newSurveyData: Omit<SurveyRecord, 'id' | 'createdAt'>) => {
-    // Validación estricta territorial: Solo dentro de Colombia
-    if (
-      newSurveyData.lat < -4.3 ||
-      newSurveyData.lat > 13.5 ||
-      newSurveyData.lng < -81.8 ||
-      newSurveyData.lng > -66.8
-    ) {
-      showToast(
-        'Ubicación inválida: el registro debe encontrarse dentro de Colombia.',
-        'alert'
-      );
-      return;
-    }
-
-    const newRecordId = `pin-${Date.now().toString(36)}`;
-    const nowIso = new Date().toISOString();
-
-    const newRecord: SurveyRecord = {
-      ...newSurveyData,
-      id: newRecordId,
-      campaignId: tenantId,
-      createdAt: nowIso,
-    };
-
-    // Verificar si ya existe un pin en esta misma ubicación espacial (~8 metros de tolerancia: 0.00008° o misma dirección y municipio)
-    const existingIndex = pins.findIndex((p) => {
-      const sameCoords =
-        Math.abs(p.lat - newSurveyData.lat) < 0.00008 &&
-        Math.abs(p.lng - newSurveyData.lng) < 0.00008;
-      const sameAddress =
-        Boolean(p.address && newSurveyData.address) &&
-        p.address.trim().toLowerCase() === newSurveyData.address.trim().toLowerCase() &&
-        (p.municipio || '').toLowerCase() === (newSurveyData.municipio || '').toLowerCase();
-      return sameCoords || sameAddress;
-    });
-
-    if (existingIndex !== -1) {
-      // MISMA UBICACIÓN DETECTADA:
-      // Se acumula en el mismo PIN predial (NO se contará otro pin en el mapa, solo se acumula)
-      const existingPin = pins[existingIndex];
-
-      const prevRespondents: RespondentRecord[] =
-        existingPin.respondents && existingPin.respondents.length > 0
-          ? existingPin.respondents
-          : [
-              {
-                id: existingPin.id,
-                name: existingPin.name,
-                surveyorId: existingPin.surveyorId,
-                surveyorName: existingPin.surveyorName,
-                createdAt: existingPin.createdAt,
-                answers: existingPin.answers,
-                questionLabels: existingPin.questionLabels,
-              },
-            ];
-
-      const newRespondent: RespondentRecord = {
-        id: `resp-${Date.now().toString(36)}`,
-        name: newSurveyData.name,
-        surveyorId: newSurveyData.surveyorId,
-        surveyorName: newSurveyData.surveyorName,
-        createdAt: nowIso,
-        answers: newSurveyData.answers,
-        questionLabels: newSurveyData.questionLabels,
-      };
-
-      const updatedRespondents = [...prevRespondents, newRespondent];
-
-      const updatedPin: SurveyRecord = {
-        ...existingPin,
-        respondents: updatedRespondents,
-      };
-
-      updatePinsAndPersist((prev) => {
-        const next = [...prev];
-        next[existingIndex] = updatedPin;
-        return next;
+  // Manejador para editar encuesta directamente contra la base de datos en la nube (cero almacenamiento offline)
+  const handleUpdateSurvey = async (updatedRecord: SurveyRecord) => {
+    try {
+      const res = await fetch(`/api/v1/surveys/${encodeURIComponent(updatedRecord.id)}/`, {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Campaign-Id': tenantId,
+          ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
+        },
+        body: JSON.stringify(updatedRecord),
       });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      setPins((prev) => prev.map((p) => (p.id === updatedRecord.id ? updatedRecord : p)));
+      showToast(`Información de "${updatedRecord.name}" actualizada en la base de datos en la nube.`, 'info');
+    } catch (e) {
+      console.error('Error actualizando encuesta en la nube:', e);
+      showToast('Error al actualizar el registro en la nube. Verifica tu conexión.', 'alert');
+    }
+  };
 
-      setLastSurveyedPin(updatedPin);
-      setSelectedPinId(updatedPin.id);
-      setInspectedPin(updatedPin);
-      setMapCenter([updatedPin.lat, updatedPin.lng]);
+  // Guardar nueva encuesta directamente en la nube al pulsar "+" y pintar de inmediato en el mapa
+  const handleSaveSurveyDirectlyToCloud = async (
+    surveyData: Omit<SurveyRecord, 'id' | 'createdAt'>,
+    plantillaId?: string
+  ) => {
+    try {
+      const targetPlantillaId = plantillaId || (surveyData as any).plantillaId || activeTemplate?.id || templates[0]?.id;
+      const payload = {
+        ...surveyData,
+        campana_id: tenantId,
+        campaignId: tenantId,
+        plantilla_id: targetPlantillaId,
+        plantillaId: targetPlantillaId,
+        cedula: (surveyData as any).cedula || surveyData.answers?.cedula || '',
+        habeas_data_aceptado: surveyData.habeasDataAceptado ?? true,
+        habeasDataAceptado: surveyData.habeasDataAceptado ?? true,
+        createdAt: new Date().toISOString(),
+      };
 
-      // Sincronizar asíncronamente con la base de datos de la campaña privada
-      fetch('/api/v1/surveys/', {
+      const res = await fetch('/api/v1/surveys/', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-campaign-id': tenantId,
+          'X-Campaign-Id': tenantId,
+          ...(currentUser?.token ? { Authorization: `Bearer ${currentUser.token}` } : {}),
         },
-        body: JSON.stringify({
-          ...newRecord,
-          campaignId: tenantId,
-          accumulatedAtPinId: existingPin.id,
-        }),
-      }).catch((e) => console.warn('Error sincronizando encuesta acumulada en BD:', e));
-
-      showToast(
-        `¡Misma ubicación detectada! Encuesta acumulada en el mismo PIN (${updatedRespondents.length} personas encuestadas aquí). No se cuenta otro PIN en el mapa.`,
-        'info'
-      );
-      return;
-    }
-
-    // UBICACIÓN NUEVA:
-    // Se crea un nuevo PIN en el mapa con su primer encuestado
-    const newRecordWithRespondent: SurveyRecord = {
-      ...newRecord,
-      respondents: [
-        {
-          id: newRecord.id,
-          name: newRecord.name,
-          surveyorId: newRecord.surveyorId,
-          surveyorName: newRecord.surveyorName,
-          createdAt: newRecord.createdAt,
-          answers: newRecord.answers,
-          questionLabels: newRecord.questionLabels,
-        },
-      ],
-    };
-
-    updatePinsAndPersist((prev) => [newRecordWithRespondent, ...prev]);
-    setLastSurveyedPin(newRecordWithRespondent);
-    setSelectedPinId(newRecordWithRespondent.id);
-    setInspectedPin(newRecordWithRespondent);
-    setMapCenter([newRecordWithRespondent.lat, newRecordWithRespondent.lng]);
-
-    // Sincronizar asíncronamente con la base de datos de la campaña privada
-    fetch('/api/v1/surveys/', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-campaign-id': tenantId,
-      },
-      body: JSON.stringify({
-        ...newRecordWithRespondent,
-        campaignId: tenantId,
-      }),
-    }).catch((e) => console.warn('Error sincronizando encuesta en BD:', e));
-
-    showToast(
-      `Encuesta de ${newRecord.name} guardada en BD. PIN georreferenciado en el mapa.`,
-      'info'
-    );
-  };
-
-  // Manejador para editar encuesta (sincroniza en estado local, mapa y BD)
-  const handleUpdateSurvey = async (updatedRecord: SurveyRecord) => {
-    updatePinsAndPersist((prev) =>
-      prev.map((p) => (p.id === updatedRecord.id ? updatedRecord : p))
-    );
-
-    try {
-      await fetch(`/api/v1/surveys/${encodeURIComponent(updatedRecord.id)}/`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedRecord),
+        body: JSON.stringify(payload),
       });
-    } catch (e) {
-      console.warn('Error actualizando encuesta en BD:', e);
-    }
 
-    showToast(`Información de "${updatedRecord.name}" actualizada en la base de datos.`, 'info');
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.detail || errJson.error || `Error ${res.status} al guardar en la nube`);
+      }
+
+      const resData = await res.json();
+      const newPin: SurveyRecord = resData.data || {
+        id: resData.id || `pin-${Date.now()}`,
+        ...payload,
+        createdAt: new Date().toISOString(),
+      };
+
+      // Inserción reactiva inmediata en la capa del mapa
+      setPins((prev) => [newPin, ...prev.filter((p) => p.id !== newPin.id)]);
+      setSelectedPinId(newPin.id);
+      setInspectedPin(newPin);
+      setMapCenter([newPin.lat, newPin.lng]);
+      showToast(`Encuesta de "${newPin.name}" registrada en la nube. Pin visible en mapa.`, 'info');
+      setIsCaptureOpen(false);
+    } catch (err: any) {
+      console.error('Error al guardar encuesta en nube:', err);
+      showToast(err.message || 'Error al persistir encuesta en la nube', 'alert');
+      throw err;
+    }
   };
 
-  // Estados para Movimiento y Corrección Auditada de Pines (Paso 6)
+  // Estados para Movimiento y Corrección Auditada de Pines
   const [movingPinRecord, setMovingPinRecord] = useState<SurveyRecord | null>(null);
   const [movingPinNewCoords, setMovingPinNewCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [movingPinReason, setMovingPinReason] = useState<string>('Corrección de precisión en puerta');
   const [movingPinClusterScope, setMovingPinClusterScope] = useState<'solo_registro' | 'todo_el_predio'>('solo_registro');
 
   const handleStartMovePin = (pin: SurveyRecord) => {
-    // Permisos: Encuestador creador o Director de Campaña
-    const isOwner = pin.surveyorId === (currentUser?.id || 'admin-001');
-    const isAdmin = currentRole === 'admin';
-    if (!isOwner && !isAdmin) {
-      showToast('No tienes permisos para reubicar este pin.', 'alert');
-      return;
-    }
-
     setMovingPinRecord(pin);
     setMovingPinNewCoords({ lat: pin.lat, lng: pin.lng });
     setMovingPinReason('Corrección de precisión en puerta');
@@ -1031,39 +932,35 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
     };
 
     if (scope === 'todo_el_predio') {
-      // Mover todos los registros que compartían la ubicación original
       const origLat = movingPinRecord.lat;
       const origLng = movingPinRecord.lng;
 
-      updatePinsAndPersist((prev) =>
-        prev.map((p) => {
-          if (Math.abs(p.lat - origLat) < 0.00008 && Math.abs(p.lng - origLng) < 0.00008) {
-            return {
-              ...p,
-              lat: newLat,
-              lng: newLng,
-              address: newAddress || p.address,
-              barrio: newBarrio || p.barrio,
-              municipio: newMunicipio || p.municipio,
-              departamento: newDepartamento || p.departamento,
-              fuente: 'ajuste_manual',
-              auditTrail: [...(p.auditTrail || []), auditEntry],
-              answers: {
-                ...p.answers,
-                direccion: newAddress || p.address,
-                barrio: newBarrio || p.barrio || '',
-                municipio: newMunicipio || p.municipio || '',
-                departamento: newDepartamento || p.departamento || '',
-                fuente_ubicacion: 'ajuste_manual',
-              },
-            };
-          }
-          return p;
-        })
+      const affected = pins.filter(
+        (p) => Math.abs(p.lat - origLat) < 0.00008 && Math.abs(p.lng - origLng) < 0.00008
       );
-      showToast(`Todo el predio (${movingPinRecord.name} y encuestados vinculados) ha sido reubicado con éxito.`, 'info');
+      for (const p of affected) {
+        await handleUpdateSurvey({
+          ...p,
+          lat: newLat,
+          lng: newLng,
+          address: newAddress || p.address,
+          barrio: newBarrio || p.barrio,
+          municipio: newMunicipio || p.municipio,
+          departamento: newDepartamento || p.departamento,
+          fuente: 'ajuste_manual',
+          auditTrail: [...(p.auditTrail || []), auditEntry],
+          answers: {
+            ...p.answers,
+            direccion: newAddress || p.address,
+            barrio: newBarrio || p.barrio || '',
+            municipio: newMunicipio || p.municipio || '',
+            departamento: newDepartamento || p.departamento || '',
+            fuente_ubicacion: 'ajuste_manual',
+          },
+        });
+      }
+      showToast(`Todo el predio (${movingPinRecord.name} y encuestados vinculados) ha sido reubicado en la nube.`, 'info');
     } else {
-      // Mover solo este registro individual
       const updated: SurveyRecord = {
         ...movingPinRecord,
         lat: newLat,
@@ -1084,31 +981,39 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
         },
       };
       await handleUpdateSurvey(updated);
-      showToast(`Pin de ${movingPinRecord.name} reubicado exitosamente en el minimapa.`, 'info');
+      showToast(`Pin de ${movingPinRecord.name} reubicado exitosamente en la nube.`, 'info');
     }
 
     setMapCenter([newLat, newLng]);
     setMovingPinRecord(null);
     setMovingPinNewCoords(null);
   };
+
   const handleDeleteSurvey = async (surveyId: string) => {
     const target = pins.find((p) => p.id === surveyId);
     const targetName = target ? target.name : 'la encuesta';
 
-    updatePinsAndPersist((prev) => prev.filter((p) => p.id !== surveyId));
-    if (selectedPinId === surveyId) {
-      setSelectedPinId(null);
-    }
-
     try {
-      await fetch(`/api/v1/surveys/${encodeURIComponent(surveyId)}/`, {
+      const res = await fetch(`/api/v1/surveys/${encodeURIComponent(surveyId)}/`, {
         method: 'DELETE',
+        cache: 'no-store',
+        headers: {
+          'X-Campaign-Id': tenantId,
+          ...(currentUser?.token ? { Authorization: `Token ${currentUser.token}` } : {}),
+        },
       });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      setPins((prev) => prev.filter((p) => p.id !== surveyId));
+      if (selectedPinId === surveyId) {
+        setSelectedPinId(null);
+      }
+      showToast(`"${targetName}" eliminada permanentemente de la base de datos en la nube.`, 'alert');
     } catch (e) {
-      console.warn('Error eliminando encuesta en BD:', e);
+      console.error('Error eliminando encuesta en BD:', e);
+      showToast('Error al eliminar el registro en la nube. Verifica tu conexión.', 'alert');
     }
-
-    showToast(`"${targetName}" eliminada permanentemente de la base de datos y del mapa.`, 'alert');
   };
 
   // Geocodificación Inversa Bidireccional (GPS / Pin Drag -> Barra de Filtro y Formulario)
@@ -1164,6 +1069,7 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
   };
 
   return (
+    <ScreenProtectionGuard enabled adminEmail={currentUser?.email}>
     <div className="relative w-screen h-screen flex flex-col bg-[#000000] text-[#FFFFFF] overflow-hidden select-none font-sans">
       {/* 1. TOP NAVBAR CON TEXTO CONTEXTUAL SINCRONIZADO */}
       <VotalityNavbar
@@ -1248,7 +1154,6 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
           }}
           onSearchLocationAdjusted={handleSearchLocationAdjusted}
           onGpsLocated={(lat, lng, accuracy) => {
-            setLastGpsPosition({ lat, lng });
             handleReverseGeocodeCoordinates(lat, lng, true, accuracy);
           }}
           onGpsError={(errorMsg) => {
@@ -1304,58 +1209,12 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
           />
         )}
 
-        {/* Inputs ocultos de respaldo para acceso directo de scripts de geolocalización cuando el modal está cerrado */}
-        {!isCaptureOpen && (
-          <div className="hidden" aria-hidden="true">
-            <input
-              type="hidden"
-              id="input-lat"
-              value={searchTarget?.lat ?? mapCenter[0]}
-              readOnly
-            />
-            <input
-              type="hidden"
-              id="input-lng"
-              value={searchTarget?.lng ?? mapCenter[1]}
-              readOnly
-            />
-          </div>
-        )}
-
-        {/* Contenedor publicitario flotante (#ad-banner) exclusivo para Plan Básico (Free) */}
-        {currentRole === 'free' && (
-          <div
-            id="ad-banner"
-            className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center justify-between gap-3 sm:gap-6 bg-[#000000] text-[#FFFFFF] border border-[#2e2e2e] px-4 py-2.5 rounded-sm shadow-[0_8px_30px_rgba(0,0,0,0.85)] font-sans text-xs max-w-[92vw] sm:max-w-xl backdrop-blur-md transition-all select-none"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="shrink-0 font-mono text-[9px] uppercase tracking-wider bg-[#141414] border border-[#2e2e2e] text-[#888888] px-1.5 py-0.5 rounded-xs">
-                Publicidad
-              </span>
-              <div className="truncate">
-                <span className="font-bold text-[#FFFFFF] mr-1.5">Consultoría Territorial 2026:</span>
-                <span className="text-[#888888] hidden sm:inline text-[11px]">
-                  Microsegmentación espacial y padrón biométrico.
-                </span>
-              </div>
-            </div>
-
-            <button
-              onClick={handleOpenUpgrade}
-              className="shrink-0 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#000000] bg-[#FFFFFF] hover:bg-[#e5e5e5] px-2.5 py-1 rounded-sm font-bold transition-colors cursor-pointer shadow-sm active:scale-95"
-            >
-              <Sparkles className="w-3 h-3" />
-              <span>Mejorar Plan</span>
-            </button>
-          </div>
-        )}
-
-        {/* Indicador de Sincronización en Tiempo Real y Botón Comprar 1.000 Pines Más */}
+        {/* Indicador de Mapa Único por API en la Nube y Botón Comprar 1.000 Pines Más */}
         <div className="absolute top-4 left-4 z-20 flex flex-col items-start gap-2">
-          {/* Badge de Sincronización */}
+          {/* Badge de Sincronización Directa en la Nube */}
           <div className="bg-[#000000]/90 backdrop-blur-sm border border-[#333333] px-3 py-1.5 rounded-sm flex items-center gap-2 text-[10px] font-mono text-[#aaaaaa] shadow-lg select-none">
             <Radio className="w-3.5 h-3.5 text-[#00FF85] animate-pulse" />
-            <span className="text-[#FFFFFF] font-bold tracking-wider">SINCRONIZACIÓN EN TIEMPO REAL</span>
+            <span className="text-[#FFFFFF] font-bold tracking-wider">API NUBE • MAPA ÚNICO</span>
             <span className="text-[#444444]">|</span>
             <span className="text-[#FFFFFF] font-bold">
               {uniquePinLocationsCount} / {maxPinsAllowed.toLocaleString('es-CO')} PINES
@@ -1370,6 +1229,16 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
                 ({pins.length} encuestas acumuladas)
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => fetchCloudSurveys(true)}
+              disabled={isSyncingApi}
+              className="ml-1 px-1.5 py-0.5 bg-[#141414] hover:bg-white text-[#cccccc] hover:text-black border border-[#333333] rounded-xs flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+              title="Recargar pines directamente desde la API en la nube"
+            >
+              <RefreshCw className={`w-3 h-3 ${isSyncingApi ? 'animate-spin' : ''}`} />
+              <span>Sync</span>
+            </button>
           </div>
 
           {/* Botón: Comprar 1.000 Pines más con marco dorado (Solo hasta 3 compras, sin precio en el botón) */}
@@ -1455,17 +1324,46 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
           )}
         </div>
 
-        {/* 4. BOTTOM-RIGHT AREA: CIRCULAR FLOATING BUTTON "AGREGAR" */}
-        <div className="absolute bottom-6 right-6 z-20">
+        {/* 4. ESQUINA INFERIOR DERECHA: BOTÓN "+ NUEVA ENCUESTA" (Junto a controles de zoom) */}
+        <div id="contenedor-inferior-der" className="absolute bottom-4 right-14 sm:right-16 z-20 flex items-center">
           <button
-            id="btn-agregar"
+            id="btn-nueva-encuesta"
             onClick={() => setIsCaptureOpen(true)}
-            className="w-14 h-14 bg-[#FFFFFF] hover:bg-[#e5e5e5] text-[#000000] rounded-full border-2 border-[#000000] shadow-[0_4px_25px_rgba(0,0,0,0.8)] flex items-center justify-center transition-all cursor-pointer hover:scale-105 active:scale-95"
-            title="Registrar nueva encuesta georreferenciada en campo"
+            className="flex items-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2 bg-[#FFFFFF] hover:bg-[#e5e5e5] text-[#000000] border border-[#d4d4d4] rounded-sm font-mono text-xs uppercase tracking-wider font-bold transition-all shadow-[0_4px_20px_rgba(0,0,0,0.6)] cursor-pointer active:scale-95 group select-none"
+            title="Registrar nueva encuesta en la nube seleccionando plantilla territorial"
           >
-            <Plus className="w-7 h-7 stroke-[2.5]" />
+            <Plus className="w-4 h-4 text-[#000000] group-hover:rotate-90 transition-transform stroke-[2.5]" />
+            <span>NUEVA ENCUESTA</span>
           </button>
         </div>
+
+        {/* Contenedor publicitario flotante (#ad-banner) exclusivo para Plan Básico (Free) */}
+        {currentRole === 'free' && (
+          <div
+            id="ad-banner"
+            className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center justify-between gap-3 sm:gap-6 bg-[#000000] text-[#FFFFFF] border border-[#2e2e2e] px-4 py-2.5 rounded-sm shadow-[0_8px_30px_rgba(0,0,0,0.85)] font-sans text-xs max-w-[92vw] sm:max-w-xl backdrop-blur-md transition-all select-none"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="shrink-0 font-mono text-[9px] uppercase tracking-wider bg-[#141414] border border-[#2e2e2e] text-[#888888] px-1.5 py-0.5 rounded-xs">
+                Publicidad
+              </span>
+              <div className="truncate">
+                <span className="font-bold text-[#FFFFFF] mr-1.5">Consultoría Territorial 2026:</span>
+                <span className="text-[#888888] hidden sm:inline text-[11px]">
+                  Microsegmentación espacial y padrón biométrico.
+                </span>
+              </div>
+            </div>
+
+            <button
+              onClick={handleOpenUpgrade}
+              className="shrink-0 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#000000] bg-[#FFFFFF] hover:bg-[#e5e5e5] px-2.5 py-1 rounded-sm font-bold transition-colors cursor-pointer shadow-sm active:scale-95"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Mejorar Plan</span>
+            </button>
+          </div>
+        )}
 
         {/* Toast Notification (Monochromatic B&W Alert) */}
         {toast && (
@@ -1483,23 +1381,28 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
       </main>
 
       {/* 5. MODALS & POP-UPS */}
+      {isCaptureOpen && (
+        <VotalityCaptureModal
+          fields={formFields}
+          templates={templates}
+          activeTemplateId={activeTemplate?.id}
+          surveyorName={currentUser?.name || 'Administrador'}
+          surveyorId={currentUser?.id || 'admin-cloud'}
+          initialLat={mapCenter[0]}
+          initialLng={mapCenter[1]}
+          onSaveSurvey={handleSaveSurveyDirectlyToCloud}
+          onClose={() => setIsCaptureOpen(false)}
+        />
+      )}
+
       {isFormEditorOpen && (
         <VotalityFormEditorModal
-          fields={formFields}
-          onSaveFields={(updated) => {
-            setFormFields(updated);
-            try {
-              localStorage.setItem('votality_active_form_fields', JSON.stringify(updated));
-              if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-                const bc = new BroadcastChannel('votality_form_schema_channel');
-                bc.postMessage({ type: 'SCHEMA_UPDATED', fields: updated });
-                bc.close();
-              }
-            } catch (err) {
-              console.error('Error guardando esquema de preguntas:', err);
-            }
-            showToast('Esquema de preguntas actualizado y sincronizado en tiempo real para todos los encuestadores.', 'info');
-          }}
+          templates={templates}
+          activeTemplate={activeTemplate}
+          campanaId={tenantId}
+          onSaveTemplate={handleSaveTemplateToCloud}
+          onDeleteTemplate={handleDeleteTemplateFromCloud}
+          onSelectActiveTemplate={handleSelectActiveTemplateInCloud}
           onClose={() => setIsFormEditorOpen(false)}
           userRole={currentRole}
         />
@@ -1509,6 +1412,8 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
         <VotalityRespondentsModal
           records={pins}
           formFields={formFields}
+          templates={templates}
+          adminEmail={currentUser?.email || 'admin@votality.com'}
           onClose={() => setIsRespondentsOpen(false)}
           onLocateOnMap={(record) => {
             setSearchTarget(null);
@@ -1544,24 +1449,6 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
             setIsStatisticsOpen(false);
             handleOpenUpgrade();
           }}
-        />
-      )}
-
-      {isCaptureOpen && (
-        <VotalityCaptureModal
-          fields={formFields}
-          activeSector={selectedSector}
-          onSaveSurvey={handleSaveSurvey}
-          onClose={() => setIsCaptureOpen(false)}
-          surveyorName={
-            currentRole === 'encuestador'
-              ? (currentUser?.name || 'Encuestador de Campo')
-              : (currentUser?.name || 'Director de Campaña')
-          }
-          surveyorId={currentRole === 'encuestador' ? (currentUser?.id || 'enc-001') : 'admin-001'}
-          initialLat={lastGpsPosition?.lat ?? (searchTarget?.type === 'address' ? searchTarget.lat : undefined)}
-          initialLng={lastGpsPosition?.lng ?? (searchTarget?.type === 'address' ? searchTarget.lng : undefined)}
-          initialAddress={detectedAddress || (searchTarget?.type === 'address' ? searchTarget.label : undefined)}
         />
       )}
 
@@ -1644,6 +1531,7 @@ export const VotalityDashboard: React.FC<VotalityDashboardProps> = ({
         userName={currentUser?.name}
       />
     </div>
+    </ScreenProtectionGuard>
   );
 };
 

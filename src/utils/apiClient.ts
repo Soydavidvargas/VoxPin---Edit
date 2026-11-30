@@ -1,24 +1,13 @@
 /**
- * Cliente de API de Alto Rendimiento para VoxPin / Votality
- * Implementa:
- * 1. Deduplicación de peticiones en vuelo (evita llamadas duplicadas simultáneas)
- * 2. Timeouts con AbortController en APIs externas y locales
- * 3. Ejecución paralela de peticiones independientes
- * 4. Paginación estándar de resultados (cursor / offset)
- * 5. Proyección de columnas (solo pide los campos necesarios)
- * 6. Resolución de URLs estáticas mediante CDN
+ * Cliente de API Directa en la Nube para Votality Web (Cero Caché Offline)
+ * Toda lectura y escritura en el panel web del Administrador va directamente contra la API.
  */
 
-// Cache de peticiones en vuelo para deduplicación instantánea
 const inFlightRequests = new Map<string, Promise<any>>();
-
-// Cache TTL en memoria (Stale-While-Revalidate ligero)
-const memoryCache = new Map<string, { data: any; expiry: number }>();
 
 export interface RequestOptions extends RequestInit {
   timeoutMs?: number;
   dedupe?: boolean;
-  ttlMs?: number;
   columns?: string[];
 }
 
@@ -31,9 +20,6 @@ export interface PaginatedResponse<T> {
   hasMore: boolean;
 }
 
-/**
- * Resuelve la URL de un recurso estático sirviéndolo desde una CDN si está configurada
- */
 export function getCdnUrl(path: string): string {
   const cdnBase = import.meta.env.VITE_CDN_URL || '';
   if (!cdnBase) return path;
@@ -42,45 +28,25 @@ export function getCdnUrl(path: string): string {
   return `${cleanBase}${cleanPath}`;
 }
 
-/**
- * Petición fetch optimizada con deduplicación y timeout
- */
 export async function dedupedFetch<T = any>(
   url: string,
   options: RequestOptions = {}
 ): Promise<T> {
-  const {
-    timeoutMs = 6000,
-    dedupe = true,
-    ttlMs = 0,
-    columns,
-    ...fetchOptions
-  } = options;
+  const { timeoutMs = 8000, dedupe = true, columns, ...fetchOptions } = options;
 
-  // Si se solicitaron solo columnas específicas, anexar parámetro de proyección
   let finalUrl = url;
   if (columns && columns.length > 0) {
     const separator = finalUrl.includes('?') ? '&' : '?';
     finalUrl = `${finalUrl}${separator}fields=${encodeURIComponent(columns.join(','))}`;
   }
 
-  const cacheKey = `${fetchOptions.method || 'GET'}:${finalUrl}`;
+  const method = (fetchOptions.method || 'GET').toUpperCase();
+  const cacheKey = `${method}:${finalUrl}`;
 
-  // 1. Revisar cache en memoria si tiene TTL activo
-  if (ttlMs > 0 && memoryCache.has(cacheKey)) {
-    const entry = memoryCache.get(cacheKey)!;
-    if (Date.now() < entry.expiry) {
-      return entry.data as T;
-    }
-    memoryCache.delete(cacheKey);
-  }
-
-  // 2. Deduplicación de peticiones en vuelo (evita disparar 2 o más requests idénticos)
-  if (dedupe && inFlightRequests.has(cacheKey)) {
+  if (dedupe && method === 'GET' && inFlightRequests.has(cacheKey)) {
     return inFlightRequests.get(cacheKey)! as Promise<T>;
   }
 
-  // 3. Crear promesa con Timeout explícito
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -88,6 +54,7 @@ export async function dedupedFetch<T = any>(
     try {
       const response = await fetch(finalUrl, {
         ...fetchOptions,
+        cache: 'no-store',
         signal: controller.signal,
       });
 
@@ -97,13 +64,7 @@ export async function dedupedFetch<T = any>(
         throw new Error(`HTTP Error ${response.status}: ${response.statusText}`);
       }
 
-      const data = await response.json();
-
-      if (ttlMs > 0) {
-        memoryCache.set(cacheKey, { data, expiry: Date.now() + ttlMs });
-      }
-
-      return data as T;
+      return (await response.json()) as T;
     } catch (err: any) {
       if (err.name === 'AbortError') {
         throw new Error(`Timeout de petición excedido (${timeoutMs}ms) en: ${finalUrl}`);
@@ -115,16 +76,13 @@ export async function dedupedFetch<T = any>(
     }
   })();
 
-  if (dedupe) {
+  if (dedupe && method === 'GET') {
     inFlightRequests.set(cacheKey, requestPromise);
   }
 
   return requestPromise;
 }
 
-/**
- * Lanza múltiples peticiones independientes en paralelo (Promise.allSettled)
- */
 export async function fetchParallel<T extends Record<string, () => Promise<any>>>(
   tasks: T
 ): Promise<{ [K in keyof T]: Awaited<ReturnType<T[K]>> | null }> {
@@ -146,9 +104,6 @@ export async function fetchParallel<T extends Record<string, () => Promise<any>>
   return output;
 }
 
-/**
- * Paginador local en memoria / slice para listas grandes
- */
 export function paginateArray<T>(
   items: T[],
   page: number = 1,
@@ -170,9 +125,6 @@ export function paginateArray<T>(
   };
 }
 
-/**
- * Proyecta únicamente las columnas deseadas de un array de objetos
- */
 export function projectColumns<T extends Record<string, any>, K extends keyof T>(
   items: T[],
   keys: K[]
